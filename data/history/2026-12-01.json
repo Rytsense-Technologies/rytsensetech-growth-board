@@ -1,0 +1,28 @@
+{
+  "date": "2026-12-01",
+  "updatedAt": "2026-12-01T05:37:33Z",
+  "gsc": {
+    "current": {
+      "clicks": 683,
+      "impressions": 116726,
+      "ctr": 0.59,
+      "position": 34.5
+    },
+    "change": {
+      "clicks": -203,
+      "clicksPercent": -22.91,
+      "impressions": 16319,
+      "impressionsPercent": 16.25,
+      "ctr": -0.29,
+      "position": 2.4
+    }
+  },
+  "ga4": {
+    "sessions": 4329,
+    "activeUsers": 3346,
+    "engagementRate": 0.4562,
+    "pageViews": 8753
+  },
+  "clarityStatus": "ok",
+  "githubStatus": "ok"
+}
