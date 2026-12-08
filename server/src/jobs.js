@@ -108,11 +108,17 @@ function oauthClient(refresh) {
   return client;
 }
 
-export async function runDailySync(db) {
-  const { data: connections, error } = await db
+/**
+ * Sync connected Google/Clarity sources. Pass { siteId } to scope the run to one site
+ * (agent waves do this so one tenant's wave never touches or reports another's connections).
+ */
+export async function runDailySync(db, { siteId = null } = {}) {
+  let connQuery = db
     .from('connections')
     .select('id, organization_id, site_id, provider, status, external_property_id, vault_secret_id')
     .eq('status', 'connected');
+  if (siteId) connQuery = connQuery.eq('site_id', siteId);
+  const { data: connections, error } = await connQuery;
   if (error) throw error;
   const results = [];
   for (const connection of connections || []) {
@@ -121,14 +127,16 @@ export async function runDailySync(db) {
       else if (connection.provider === 'ga4') await syncGa4(db, connection);
       else if (connection.provider === 'clarity') await syncClarity(db, connection);
       await db.from('connections').update({ last_sync_at: new Date().toISOString(), last_error: null, status: 'connected' }).eq('id', connection.id);
-      results.push({ id: connection.id, ok: true });
+      results.push({ id: connection.id, site_id: connection.site_id, provider: connection.provider, ok: true });
     } catch (err) {
       await db.from('connections').update({ status: 'error', last_error: String(err.message || err).slice(0, 400) }).eq('id', connection.id);
-      results.push({ id: connection.id, ok: false, error: String(err.message || err) });
+      results.push({ id: connection.id, site_id: connection.site_id, provider: connection.provider, ok: false, error: String(err.message || err) });
     }
   }
   if (process.env.CLARITY_URL) {
-    const { data: sites } = await db.from('sites').select('id, organization_id');
+    let sitesQuery = db.from('sites').select('id, organization_id');
+    if (siteId) sitesQuery = sitesQuery.eq('id', siteId);
+    const { data: sites } = await sitesQuery;
     for (const site of sites || []) {
       try {
         await syncClarity(db, { organization_id: site.organization_id, site_id: site.id });
@@ -141,7 +149,7 @@ export async function runDailySync(db) {
     organization_id: (connections && connections[0] && connections[0].organization_id) || '11111111-1111-4111-8111-111111111111',
     kind: 'daily-sync',
     status: 'succeeded',
-    detail: { results },
+    detail: { results, scope: siteId ? { siteId } : 'all' },
   });
   return { results };
 }
@@ -193,6 +201,28 @@ async function syncGsc(db, connection) {
     position: r.position,
   }));
   if (pageRows.length) await db.from('search_pages').insert(pageRows);
+
+  // Query dimension feeds question-miner, content and rank-watch agents. Replace the
+  // site's snapshot only after a successful fetch so a failed call never empties it.
+  const queries = await sc.searchanalytics.query({
+    siteUrl,
+    requestBody: { startDate: fmt(start), endDate: fmt(end), dimensions: ['query'], rowLimit: 500 },
+  });
+  const queryRows = (queries.data.rows || []).map((r) => ({
+    organization_id: connection.organization_id,
+    site_id: connection.site_id,
+    period_start: fmt(start),
+    period_end: fmt(end),
+    query: r.keys[0],
+    clicks: r.clicks,
+    impressions: r.impressions,
+    ctr: r.ctr != null ? +(r.ctr * 100).toFixed(2) : null,
+    position: r.position,
+  }));
+  if (queryRows.length) {
+    await db.from('search_queries').delete().eq('site_id', connection.site_id);
+    await db.from('search_queries').insert(queryRows);
+  }
 }
 
 async function syncGa4(db, connection) {
