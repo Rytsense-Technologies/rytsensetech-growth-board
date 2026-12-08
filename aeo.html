@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Visibility — SEO Board</title>
+<link rel="stylesheet" href="assets/site-nav.css">
+<style>
+  body { margin: 0; background: #f5f6f8; font-family: system-ui, sans-serif; color: #12181f; }
+  main { max-width: 1100px; margin: 24px auto 48px; padding: 0 16px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  .lede { color: #4b5563; font-size: 14px; margin: 0 0 18px; max-width: 760px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; align-items: end; }
+  input, textarea, button, select { padding: 8px 12px; border-radius: 8px; border: 1px solid #e2e5ea; font: inherit; }
+  textarea { width: 100%; min-height: 260px; font-family: ui-monospace, monospace; font-size: 12px; box-sizing: border-box; }
+  button { background: #0e7a82; color: #fff; border: 0; font-weight: 700; cursor: pointer; }
+  button.ghost { background: #fff; color: #12181f; border: 1px solid #e2e5ea; }
+  button.bad { background: #b42318; }
+  .panel { background: #fff; border: 1px solid #e2e5ea; border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+  .panel h2 { margin: 0 0 10px; font-size: 15px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+  .kpi { background: #fff; border: 1px solid #e2e5ea; border-radius: 12px; padding: 12px 14px; }
+  .kpi b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+  .kpi span { font-size: 12px; color: #6b7280; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; }
+  .dot { display: inline-block; min-width: 22px; text-align: center; border-radius: 6px; font-size: 11px; font-weight: 700; padding: 2px 4px; }
+  .yes { background: #dcfce7; color: #166534; } .cite { background: #cffafe; color: #155e75; } .no { background: #fee2e2; color: #991b1b; } .na { background: #f1f5f9; color: #94a3b8; }
+  .muted { color: #6b7280; font-size: 12px; }
+  .chip { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #eef2f4; display: inline-block; margin: 2px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .bar { height: 8px; background: #0e7a82; border-radius: 4px; }
+  .status-draft { color: #92400e; } .status-approved { color: #166534; } .status-published { color: #155e75; } .status-rejected, .status-failed { color: #991b1b; }
+  details summary { cursor: pointer; }
+  @media (max-width: 760px) { .kpis, .grid2 { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Visibility</h1>
+  <p class="lede">Do ChatGPT, Perplexity, Gemini and Claude recommend you when buyers ask? Agents ask every buyer question on each connected engine, record mention / citation / competitors, then draft answer pages for the questions you're invisible on. Nothing publishes without approval.</p>
+
+  <div class="row">
+    <button type="button" id="run-aeo">Run aeo-weekly</button>
+    <button type="button" id="run-content" class="ghost">Run content-engine</button>
+    <button type="button" id="refresh" class="ghost">Refresh</button>
+    <span id="msg" class="muted"></span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><b id="k-mention">—</b><span>Brand mention rate</span></div>
+    <div class="kpi"><b id="k-cite">—</b><span>Domain citation rate</span></div>
+    <div class="kpi"><b id="k-prompts">—</b><span>Buyer questions tracked</span></div>
+    <div class="kpi"><b id="k-drafts">—</b><span>Drafts awaiting review</span></div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel">
+      <h2>By engine</h2>
+      <div id="engines" class="muted">—</div>
+    </div>
+    <div class="panel">
+      <h2>Competitors AI recommends instead</h2>
+      <div id="competitors" class="muted">Add competitors in Agents → site settings (brand_name, competitors) for share of voice.</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Model brains</h2>
+    <div id="providers" class="muted">—</div>
+  </div>
+
+  <div class="panel">
+    <h2>Buyer questions</h2>
+    <div class="row">
+      <input id="new-prompt" placeholder="Add a question buyers ask AI, e.g. best SEO agency for SaaS in Chennai" style="flex:1;min-width:260px">
+      <button type="button" id="add-prompt" class="ghost">Add</button>
+    </div>
+    <div id="prompts" class="muted">Loading…</div>
+  </div>
+
+  <div class="panel">
+    <h2>Content drafts</h2>
+    <div id="drafts" class="muted">Loading…</div>
+  </div>
+
+  <div class="panel" id="editor-panel" hidden>
+    <h2 id="editor-title">Edit draft</h2>
+    <textarea id="editor"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button type="button" id="ed-approve">Save &amp; approve</button>
+      <button type="button" id="ed-save" class="ghost">Save as draft</button>
+      <button type="button" id="ed-reject" class="bad">Reject</button>
+      <button type="button" id="ed-close" class="ghost">Close</button>
+    </div>
+  </div>
+</main>
+<script src="assets/site-nav.js"></script>
+<script src="assets/app-config.js"></script>
+<script src="assets/live-api.js"></script>
+<script>
+(function () {
+  var siteId = '';
+  var drafts = [];
+  var editing = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function setMsg(t) { $('msg').textContent = t || ''; }
+
+  async function ensureSite() {
+    if (!window.GbLive || !GbLive.base()) throw new Error('API not configured — set GB_API_BASE');
+    var data = await GbLive.listSites();
+    var sites = (data && data.sites) || [];
+    siteId = (GbLive.activeSiteId && GbLive.activeSiteId()) || (sites[0] && sites[0].id) || '';
+    if (!siteId) throw new Error('No site yet');
+  }
+  async function api(path, opts) {
+    var sep = path.indexOf('?') >= 0 ? '&' : '?';
+    var res = await GbLive.request(path + sep + 'siteId=' + encodeURIComponent(siteId), opts);
+    var body = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+    return body;
+  }
+
+  function cell(r) {
+    if (!r) return '<span class="dot na">·</span>';
+    if (r.cited) return '<span class="dot cite" title="cited your domain">#' + (r.position || '✓') + '</span>';
+    if (r.mentioned) return '<span class="dot yes" title="mentioned">#' + (r.position || '✓') + '</span>';
+    return '<span class="dot no" title="' + esc((r.competitors_mentioned || []).join(', ') || 'not mentioned') + '">✕</span>';
+  }
+
+  async function loadAeo() {
+    var d = await api('/api/sites/current/aeo');
+    var s = d.summary || {};
+    $('k-mention').textContent = s.mentionRate == null ? '—' : s.mentionRate + '%';
+    $('k-cite').textContent = s.citationRate == null ? '—' : s.citationRate + '%';
+    $('k-prompts').textContent = s.prompts || 0;
+    var engines = (d.engines || []).map(function (e) { return e.engine; });
+    $('engines').innerHTML = (d.engines || []).length ? '<table><tr><th>Engine</th><th>Mentioned</th><th>Cited</th><th></th></tr>' +
+      d.engines.map(function (e) {
+        var pct = e.checks ? Math.round(100 * e.mentioned / e.checks) : 0;
+        return '<tr><td>' + esc(e.engine) + '</td><td>' + e.mentioned + '/' + e.checks + '</td><td>' + e.cited + '</td><td style="width:40%"><div class="bar" style="width:' + pct + '%"></div></td></tr>';
+      }).join('') + '</table>' : 'No checks yet. Add a model key (openai / perplexity / gemini / anthropic / openrouter) in Agents, then run aeo-weekly.';
+    if ((d.competitors || []).length) {
+      $('competitors').innerHTML = d.competitors.map(function (c) { return '<span class="chip">' + esc(c.name) + ' · ' + c.hits + '</span>'; }).join('');
+    }
+    var prompts = d.prompts || [];
+    $('prompts').innerHTML = prompts.length ? '<table><tr><th>Question</th><th>Intent</th>' +
+      engines.map(function (e) { return '<th>' + esc(e) + '</th>'; }).join('') + '</tr>' +
+      prompts.map(function (p) {
+        var by = {}; (p.results || []).forEach(function (r) { by[r.engine] = r; });
+        return '<tr><td>' + esc(p.prompt) + ' <span class="muted">' + esc(p.source) + '</span></td><td>' + esc(p.intent || '') + '</td>' +
+          engines.map(function (e) { return '<td>' + cell(by[e]) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</table>' : 'No questions yet — run aeo-weekly (mines them from Search Console) or add your own.';
+  }
+
+  async function loadDrafts() {
+    var d = await api('/api/sites/current/content-drafts');
+    drafts = d.drafts || [];
+    $('k-drafts').textContent = drafts.filter(function (x) { return x.status === 'draft'; }).length;
+    $('drafts').innerHTML = drafts.length ? '<table><tr><th>Title</th><th>Kind</th><th>Model</th><th>Status</th><th></th></tr>' +
+      drafts.map(function (x, i) {
+        return '<tr><td>' + esc(x.title) + (x.published_url ? ' <a href="' + esc(x.published_url) + '" target="_blank" rel="noopener">↗</a>' : '') +
+          '<div class="muted">' + esc(x.meta_description || '') + '</div></td><td>' + esc(x.kind) + '</td><td class="muted">' + esc(x.model || '') +
+          '</td><td class="status-' + esc(x.status) + '">' + esc(x.status) + '</td><td><button class="ghost" data-i="' + i + '">Review</button></td></tr>';
+      }).join('') + '</table>' : 'No drafts yet — run content-engine.';
+    Array.prototype.forEach.call($('drafts').querySelectorAll('button[data-i]'), function (b) {
+      b.onclick = function () { openEditor(drafts[Number(b.getAttribute('data-i'))]); };
+    });
+  }
+
+  async function loadProviders() {
+    try {
+      var d = await api('/api/llm/providers');
+      $('providers').innerHTML = (d.providers || []).map(function (p) {
+        return '<span class="chip" style="background:' + (p.ready ? '#dcfce7' : '#f1f5f9') + '">' + esc(p.name) + (p.ready ? ' ✓ ' + esc(p.source) : '') + '</span>';
+      }).join('') + '<div class="muted" style="margin-top:6px">Fallback order: ' + esc((d.order || []).join(' → ')) + '. Free option: set OLLAMA_BASE_URL on the API host, or an OpenRouter key (free models).</div>';
+    } catch (e) { $('providers').textContent = e.message; }
+  }
+
+  function openEditor(d) {
+    editing = d;
+    $('editor-panel').hidden = false;
+    $('editor-title').textContent = d.title + ' (' + d.status + ')';
+    $('editor').value = d.body_md || '';
+    $('editor-panel').scrollIntoView({ behavior: 'smooth' });
+  }
+  async function decide(status) {
+    if (!editing) return;
+    await api('/api/content-drafts/' + encodeURIComponent(editing.id) + '/decide', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: status, body_md: $('editor').value }),
+    });
+    setMsg('Draft ' + status + (status === 'approved' ? ' — publisher ships it on the next content-engine run (autonomy=ship + approval).' : ''));
+    $('editor-panel').hidden = true; editing = null;
+    await loadDrafts();
+  }
+
+  async function runWave(wave) {
+    setMsg('Running ' + wave + '… (AI engines take a minute)');
+    try {
+      var res = await GbLive.request('/api/agents/run', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ siteId: siteId, wave: wave }),
+      });
+      var body = await res.json();
+      if (!res.ok) throw new Error(body.error || 'run failed');
+      setMsg(wave + ' done in ' + Math.round((body.ms || 0) / 1000) + 's · ' + (body.steps || []).map(function (s) { return s.name + (s.error ? ' ✕' : (s.skipped ? ' (skipped)' : ' ✓')); }).join(' · '));
+      await refresh();
+    } catch (e) { setMsg(e.message); }
+  }
+
+  async function refresh() {
+    try { await ensureSite(); await Promise.all([loadAeo(), loadDrafts(), loadProviders()]); }
+    catch (e) { setMsg(e.message); $('prompts').textContent = e.message; $('drafts').textContent = ''; }
+  }
+
+  $('run-aeo').onclick = function () { runWave('aeo-weekly'); };
+  $('run-content').onclick = function () { runWave('content-engine'); };
+  $('refresh').onclick = refresh;
+  $('ed-approve').onclick = function () { decide('approved'); };
+  $('ed-save').onclick = function () { decide('draft'); };
+  $('ed-reject').onclick = function () { decide('rejected'); };
+  $('ed-close').onclick = function () { $('editor-panel').hidden = true; editing = null; };
+  $('add-prompt').onclick = async function () {
+    var v = $('new-prompt').value.trim(); if (!v) return;
+    try { await api('/api/sites/current/aeo/prompts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: v }) }); $('new-prompt').value = ''; await loadAeo(); }
+    catch (e) { setMsg(e.message); }
+  };
+  refresh();
+})();
+</script>
+</body>
+</html>

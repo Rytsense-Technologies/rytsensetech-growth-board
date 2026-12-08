@@ -131,8 +131,27 @@
     if (!res.ok) throw fail(path, res);
     return res.json();
   }
+  // Active-site helpers used by the Agents + AI Visibility pages.
+  function activeSiteId() {
+    try { return localStorage.getItem('gb-site-id') || ''; } catch (e) { return ''; }
+  }
+  function setActiveSiteId(id) {
+    try {
+      if (id) localStorage.setItem('gb-site-id', id);
+      else localStorage.removeItem('gb-site-id');
+    } catch (e) { /* ignore */ }
+  }
+  var sitesCache = null;
+  async function listSites() {
+    if (sitesCache) return sitesCache;
+    sitesCache = await get('/api/sites');
+    return sitesCache;
+  }
   armAutoLogout();
   window.GbLive = {
+    activeSiteId: activeSiteId,
+    setActiveSiteId: setActiveSiteId,
+    listSites: listSites,
     base: base,
     token: token,
     saveSession: saveSession,

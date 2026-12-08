@@ -30,6 +30,22 @@ import {
   teamUserId,
   verifyTeamToken,
 } from './team-auth.js';
+import {
+  runWave,
+  runScheduledAgentDaily,
+  listRuns,
+  getComputerStatus,
+  getScreenshotBase64,
+  policySummary,
+  DEPARTMENT_ROLES,
+  WAVES,
+} from './agents/orchestrator.js';
+import {
+  getSiteAgentSettings,
+  upsertSiteAgentSettings,
+  AUTONOMY,
+} from './agents/settings.js';
+import { upsertOrgSecret, listOrgSecretStatus } from './agents/keys.js';
 
 const envFile = join(dirname(fileURLToPath(import.meta.url)), '..', '.env');
 if (existsSync(envFile)) {
@@ -233,6 +249,37 @@ export function createApp() {
     if (error) return json(res, { error: error.message }, 400);
     await req.db.from('audit_log').insert({ actor_id: actor.userId, organization_id: req.params.id, action: 'set_status', detail: { status } });
     json(res, { ok: true, status });
+  });
+
+  app.get('/api/sites', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    let query = req.db
+      .from('sites')
+      .select('id, organization_id, domain, name, organizations(id, name, status)')
+      .order('created_at', { ascending: true });
+    const orgIds = (actor.memberships || []).map((m) => m.organization_id);
+    if (actor.isPlatformAdmin && !orgIds.length) {
+      /* platform admin: list all sites */
+    } else if (actor.isPlatformAdmin && actor.supportOrgId) {
+      query = query.eq('organization_id', actor.supportOrgId);
+    } else if (orgIds.length) {
+      query = query.in('organization_id', orgIds);
+    } else {
+      return json(res, { error: 'no company' }, 403);
+    }
+    const { data, error } = await query.limit(200);
+    if (error) return json(res, { error: error.message }, 500);
+    json(res, {
+      sites: (data || []).map((s) => ({
+        id: s.id,
+        domain: s.domain,
+        name: s.name,
+        organizationId: s.organization_id,
+        organizationName: s.organizations && s.organizations.name,
+        organizationStatus: s.organizations && s.organizations.status,
+      })),
+    });
   });
 
   app.get('/api/sites/current/overview', async (req, res) => {
@@ -635,6 +682,309 @@ export function createApp() {
   }));
 
   // PSI cron jobs. Monday weekly: POST /api/jobs/psi-weekly (scan then create Dev tasks).
+  // Autonomous agents control plane (dept-daily / audit-full / fix-wave / …)
+  app.get('/api/agents/policy', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    json(res, { ...policySummary(), departments: DEPARTMENT_ROLES, waves: WAVES, autonomyLevels: AUTONOMY });
+  });
+
+  app.get('/api/sites/current/agent-settings', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    const settings = await getSiteAgentSettings(req.db, site.row);
+    json(res, { settings, departments: DEPARTMENT_ROLES });
+  });
+
+  app.put('/api/sites/current/agent-settings', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canAdminOrg(site.role) && !actor.isPlatformAdmin) {
+      return json(res, { error: 'forbidden' }, 403);
+    }
+    try {
+      const settings = await upsertSiteAgentSettings(req.db, site.row, req.body || {});
+      json(res, { ok: true, settings });
+    } catch (err) {
+      json(res, { error: err.message }, 400);
+    }
+  });
+
+  app.get('/api/org/secrets', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canAdminOrg(site.role) && !actor.isPlatformAdmin) {
+      return json(res, { error: 'forbidden' }, 403);
+    }
+    const secrets = await listOrgSecretStatus(req.db, site.row.organization_id);
+    json(res, { secrets });
+  });
+
+  app.put('/api/org/secrets', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canAdminOrg(site.role) && !actor.isPlatformAdmin) {
+      return json(res, { error: 'forbidden' }, 403);
+    }
+    const provider = String((req.body && req.body.provider) || '');
+    const secret = req.body && req.body.secret;
+    if (!secret) return json(res, { error: 'secret required' }, 400);
+    try {
+      // Service role needed for vault RPC write
+      const admin = supabaseAdmin();
+      const row = await upsertOrgSecret(admin || req.db, {
+        organizationId: site.row.organization_id,
+        provider,
+        secret: String(secret),
+        meta: { set_by: actor.email || actor.userId },
+      });
+      json(res, { ok: true, secret: row });
+    } catch (err) {
+      json(res, { error: err.message }, 400);
+    }
+  });
+
+  app.get('/api/agents/runs', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    const runs = await listRuns(req.db, {
+      organizationId: site.row.organization_id,
+      siteId: site.row.id,
+      limit: Number(req.query.limit) || 30,
+    });
+    json(res, { runs });
+  });
+
+  app.get('/api/agents/computer/:siteId/status', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(
+      { db: req.db, query: { siteId: req.params.siteId }, body: {} },
+      actor
+    );
+    if (site.error) return json(res, { error: site.error }, site.status);
+    const status = getComputerStatus(site.row.id);
+    json(res, { status, domain: site.row.domain });
+  });
+
+  app.get('/api/agents/computer/:siteId/screenshot', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(
+      { db: req.db, query: { siteId: req.params.siteId }, body: {} },
+      actor
+    );
+    if (site.error) return json(res, { error: site.error }, site.status);
+    const b64 = getScreenshotBase64(site.row.id);
+    if (!b64) return json(res, { error: 'no screenshot yet' }, 404);
+    json(res, { siteId: site.row.id, mime: 'image/png', base64: b64 });
+  });
+
+  app.get('/api/agents/approvals', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canAdminOrg(site.role) && !actor.isPlatformAdmin) {
+      return json(res, { error: 'forbidden' }, 403);
+    }
+    const { data, error } = await req.db
+      .from('agent_approvals')
+      .select('id, kind, status, payload, created_by, created_at, decided_at')
+      .eq('organization_id', site.row.organization_id)
+      .order('created_at', { ascending: false })
+      .limit(50);
+    if (error) return json(res, { error: error.message }, 500);
+    json(res, { approvals: data || [] });
+  });
+
+  app.post('/api/agents/approvals/:id/decide', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canAdminOrg(site.role) && !actor.isPlatformAdmin) {
+      return json(res, { error: 'forbidden' }, 403);
+    }
+    const status = req.body && req.body.status === 'approved' ? 'approved' : 'rejected';
+    const { data, error } = await req.db
+      .from('agent_approvals')
+      .update({
+        status,
+        decided_by: actor.email || actor.userId,
+        decided_at: new Date().toISOString(),
+      })
+      .eq('id', req.params.id)
+      .eq('organization_id', site.row.organization_id)
+      .select('id, kind, status')
+      .maybeSingle();
+    if (error) return json(res, { error: error.message }, 500);
+    if (!data) return json(res, { error: 'not found' }, 404);
+    json(res, { ok: true, approval: data });
+  });
+
+  app.post('/api/agents/run', async (req, res) => {
+    const cron = cronOk(req);
+    let actor = null;
+    if (!cron) {
+      actor = await actorFrom(req, req.db);
+      if (!requireActor(actor, res)) return;
+    }
+    const db = cron ? supabaseAdmin() : req.db;
+    if (!db) return json(res, { error: 'database not configured' }, 503);
+    const wave = String((req.body && req.body.wave) || 'dept-daily');
+    const allowed = new Set(WAVES);
+    if (!allowed.has(wave)) return json(res, { error: 'invalid wave' }, 400);
+
+    let siteId = (req.body && (req.body.siteId || req.body.site_id)) || null;
+    if (!cron) {
+      const site = await resolveSite(req, actor);
+      if (site.error) return json(res, { error: site.error }, site.status);
+      if (!canWriteTask(site.role) && !actor.isPlatformAdmin) {
+        return json(res, { error: 'forbidden' }, 403);
+      }
+      siteId = siteId || site.row.id;
+    }
+    if (!siteId) return json(res, { error: 'siteId required' }, 400);
+
+    req.setTimeout(0);
+    res.setTimeout(0);
+    try {
+      const out = await runWave(db, {
+        siteId,
+        wave,
+        actor: cron ? 'cron' : (actor.email || actor.userId || 'user'),
+      });
+      json(res, out);
+    } catch (err) {
+      json(res, { error: err.message }, 500);
+    }
+  });
+
+  // ── AEO / AI-search visibility + content engine ─────────────────────────
+  app.get('/api/sites/current/aeo', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    const db = req.db;
+    const since = new Date(Date.now() - 90 * 86400000).toISOString();
+    const [{ data: prompts, error: pErr }, { data: checks }] = await Promise.all([
+      db.from('aeo_prompts').select('id, prompt, intent, source, impressions, status')
+        .eq('site_id', site.row.id).order('impressions', { ascending: false, nullsFirst: false }).limit(200),
+      db.from('aeo_checks').select('prompt_id, engine, model, mentioned, cited, position, competitors_mentioned, citations, answer_excerpt, created_at')
+        .eq('site_id', site.row.id).gte('created_at', since).order('created_at', { ascending: false }).limit(2000),
+    ]);
+    if (pErr) return json(res, { error: pErr.message, hint: 'apply supabase/migrations/0008_aeo_content.sql' }, 500);
+    // Latest check per (prompt, engine)
+    const latest = new Map();
+    for (const c of checks || []) {
+      const k = `${c.prompt_id}|${c.engine}`;
+      if (!latest.has(k)) latest.set(k, c);
+    }
+    const rows = [...latest.values()];
+    const engines = [...new Set(rows.map((r) => r.engine))];
+    const comp = {};
+    rows.forEach((r) => (r.competitors_mentioned || []).forEach((n) => { comp[n] = (comp[n] || 0) + 1; }));
+    const byEngine = engines.map((e) => {
+      const list = rows.filter((r) => r.engine === e);
+      return { engine: e, checks: list.length, mentioned: list.filter((r) => r.mentioned).length, cited: list.filter((r) => r.cited).length };
+    });
+    // Weekly trend of mention rate
+    const weeks = {};
+    for (const c of checks || []) {
+      const d = new Date(c.created_at);
+      d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+      const w = d.toISOString().slice(0, 10);
+      weeks[w] ||= { week: w, checks: 0, mentioned: 0 };
+      weeks[w].checks += 1;
+      if (c.mentioned) weeks[w].mentioned += 1;
+    }
+    json(res, {
+      summary: {
+        prompts: (prompts || []).length,
+        checks: rows.length,
+        mentionRate: rows.length ? Math.round((100 * rows.filter((r) => r.mentioned).length) / rows.length) : null,
+        citationRate: rows.length ? Math.round((100 * rows.filter((r) => r.cited).length) / rows.length) : null,
+      },
+      engines: byEngine,
+      competitors: Object.entries(comp).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([name, hits]) => ({ name, hits })),
+      trend: Object.values(weeks).sort((a, b) => a.week.localeCompare(b.week)),
+      prompts: (prompts || []).map((p) => ({ ...p, results: rows.filter((r) => r.prompt_id === p.id) })),
+    });
+  });
+
+  app.post('/api/sites/current/aeo/prompts', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canWriteTask(site.role) && !actor.isPlatformAdmin) return json(res, { error: 'forbidden' }, 403);
+    const list = [].concat((req.body && req.body.prompts) || (req.body && req.body.prompt) || [])
+      .map((p) => String(p).trim()).filter((p) => p.length >= 5).slice(0, 50);
+    if (!list.length) return json(res, { error: 'prompt(s) required' }, 400);
+    const { classifyIntent } = await import('./agents/aeo-lib.js');
+    const { error } = await req.db.from('aeo_prompts').upsert(
+      list.map((prompt) => ({ organization_id: site.row.organization_id, site_id: site.row.id, prompt, source: 'manual', intent: classifyIntent(prompt) })),
+      { onConflict: 'site_id,prompt', ignoreDuplicates: true }
+    );
+    if (error) return json(res, { error: error.message }, 400);
+    json(res, { ok: true, added: list.length });
+  });
+
+  app.get('/api/sites/current/content-drafts', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    const { data, error } = await req.db.from('content_drafts')
+      .select('id, kind, title, slug, meta_description, body_md, schema_jsonld, status, model, published_url, publish_detail, created_at, updated_at')
+      .eq('site_id', site.row.id).order('created_at', { ascending: false }).limit(100);
+    if (error) return json(res, { error: error.message }, 500);
+    json(res, { drafts: data || [] });
+  });
+
+  app.post('/api/content-drafts/:id/decide', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canWriteTask(site.role) && !actor.isPlatformAdmin) return json(res, { error: 'forbidden' }, 403);
+    const status = String((req.body && req.body.status) || '');
+    if (!['approved', 'rejected', 'draft'].includes(status)) return json(res, { error: 'status must be approved|rejected|draft' }, 400);
+    const patch = { status, decided_by: actor.email || actor.userId, updated_at: new Date().toISOString() };
+    if (req.body && typeof req.body.body_md === 'string') patch.body_md = req.body.body_md.slice(0, 60000);
+    if (req.body && typeof req.body.title === 'string') patch.title = req.body.title.slice(0, 200);
+    const { data, error } = await req.db.from('content_drafts').update(patch)
+      .eq('id', req.params.id).eq('site_id', site.row.id).select('id, status').maybeSingle();
+    if (error) return json(res, { error: error.message }, 400);
+    if (!data) return json(res, { error: 'not found' }, 404);
+    json(res, { ok: true, draft: data });
+  });
+
+  app.get('/api/llm/providers', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    const { availableProviders, PROVIDERS, defaultOrder } = await import('./llm/gateway.js');
+    const ready = await availableProviders(req.db, site.row.organization_id, Object.keys(PROVIDERS));
+    json(res, {
+      order: defaultOrder(),
+      providers: Object.keys(PROVIDERS).map((name) => ({ name, ready: ready.some((r) => r.name === name), source: ready.find((r) => r.name === name)?.source || 'none' })),
+    });
+  });
+
   // Body (optional): { "siteId": "<uuid>" } to limit to one site; default is every active site.
   function psiOpts(req) {
     const body = req.body || {};
@@ -668,6 +1018,24 @@ export function createApp() {
     const tasks = await createPSITasks(db, opts);
     return { sync, tasks };
   }));
+
+  app.post('/api/jobs/agent-daily', async (req, res) => {
+    if (!cronOk(req)) return json(res, { error: 'forbidden' }, 403);
+    const db = supabaseAdmin();
+    if (!db) return json(res, { error: 'database not configured' }, 503);
+    req.setTimeout(0);
+    res.setTimeout(0);
+    try {
+      const siteId = (req.body && (req.body.siteId || req.body.site_id)) || null;
+      if (siteId) {
+        const out = await runWave(db, { siteId, wave: 'dept-daily', actor: 'cron' });
+        return json(res, { ran: 1, results: [{ siteId, ok: true, ms: out.ms }] });
+      }
+      json(res, await runScheduledAgentDaily(db));
+    } catch (err) {
+      json(res, { error: err.message }, 500);
+    }
+  });
 
   app.post('/api/jobs/sync', async (req, res) => {
     if (!cronOk(req)) return json(res, { error: 'forbidden' }, 403);

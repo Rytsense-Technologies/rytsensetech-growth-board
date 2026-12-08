@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents — SEO Board</title>
+<link rel="stylesheet" href="assets/site-nav.css">
+<style>
+  body { margin: 0; background: #f5f6f8; font-family: system-ui, sans-serif; color: #12181f; }
+  main { max-width: 960px; margin: 24px auto 48px; padding: 0 16px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  .lede { color: #4b5563; font-size: 14px; margin: 0 0 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; }
+  select, input, button { padding: 8px 12px; border-radius: 8px; border: 1px solid #e2e5ea; font: inherit; }
+  button { background: #0e7a82; color: #fff; border: 0; font-weight: 700; cursor: pointer; }
+  button.ghost { background: #fff; color: #12181f; border: 1px solid #e2e5ea; }
+  .panel { background: #fff; border: 1px solid #e2e5ea; border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+  .panel h2 { margin: 0 0 10px; font-size: 15px; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 360px; overflow: auto; }
+  .shot { max-width: 100%; border-radius: 8px; border: 1px solid #e2e5ea; }
+  .muted { color: #6b7280; font-size: 12px; }
+  .depts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 11px; padding: 4px 8px; border-radius: 999px; background: #eef2f4; }
+  .approvals li { list-style: none; padding: 8px 0; border-bottom: 1px solid #eee; display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+  .approvals ul { margin: 0; padding: 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agent control room</h1>
+  <p class="lede">Full SEO department pool: crawl/audit → briefs/tasks → optional PR/CMS by autonomy → live prove. Keys = host env or org vault.</p>
+
+  <div class="row">
+    <label>Wave
+      <select id="wave">
+        <option value="dept-daily">dept-daily (all departments)</option>
+        <option value="seo-daily">seo-daily</option>
+        <option value="audit-full">audit-full</option>
+        <option value="fix-wave">fix-wave (PR/CMS + QC)</option>
+        <option value="rank-weekly">rank-weekly</option>
+        <option value="psi">psi only</option>
+        <option value="outreach-draft">outreach-draft</option>
+        <option value="aeo-weekly">aeo-weekly (AI search visibility + llms.txt)</option>
+        <option value="content-engine">content-engine (questions → drafts → publish)</option>
+      </select>
+    </label>
+    <button type="button" id="run">Run wave</button>
+    <button type="button" class="ghost" id="refresh">Refresh</button>
+  </div>
+  <p id="msg" class="muted"></p>
+  <p id="auto-badge" class="muted">Autonomy: —</p>
+
+  <div class="panel">
+    <h2>Departments</h2>
+    <div id="depts" class="depts"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel">
+      <h2>Site agent settings</h2>
+      <div class="row">
+        <label>Autonomy
+          <select id="autonomy">
+            <option value="off">off</option>
+            <option value="suggest">suggest</option>
+            <option value="task">task</option>
+            <option value="pr">pr</option>
+            <option value="ship">ship</option>
+          </select>
+        </label>
+        <label>Crawl limit
+          <input id="crawl_limit" type="number" min="5" max="500" value="40">
+        </label>
+        <label>Repo URL
+          <input id="repo_url" type="url" placeholder="https://github.com/org/site">
+        </label>
+        <label>Schedule on
+          <select id="schedule_enabled">
+            <option value="false">false</option>
+            <option value="true">true</option>
+          </select>
+        </label>
+        <label>Brand name (AI visibility)
+          <input id="brand_name" placeholder="Rytsense Technologies">
+        </label>
+        <label>Competitors (comma domains)
+          <input id="competitors" placeholder="rival1.com, rival2.com">
+        </label>
+        <label>WordPress URL
+          <input id="wordpress_url" type="url" placeholder="https://example.com">
+        </label>
+        <label>WordPress user
+          <input id="wordpress_user" placeholder="api-user">
+        </label>
+        <button type="button" id="save-settings">Save settings</button>
+      </div>
+      <p class="muted">Default suggest = issues/briefs only. task creates Team Tasks. pr/ship need approvals for risky acts.</p>
+    </div>
+    <div class="panel">
+      <h2>Org API keys (vault)</h2>
+      <div class="row">
+        <label>Provider
+          <select id="secret-provider">
+            <option value="anthropic">anthropic</option>
+            <option value="psi">psi</option>
+            <option value="github">github</option>
+            <option value="cms">cms (webhook URL)</option>
+            <option value="openai">openai (ChatGPT)</option>
+            <option value="perplexity">perplexity (Sonar)</option>
+            <option value="gemini">gemini</option>
+            <option value="openrouter">openrouter (any model, free tier)</option>
+            <option value="groq">groq (fast open models)</option>
+            <option value="wordpress">wordpress (application password)</option>
+          </select>
+        </label>
+        <label>Secret
+          <input id="secret-value" type="password" placeholder="paste key / token / webhook">
+        </label>
+        <button type="button" id="save-secret">Save secret</button>
+      </div>
+      <pre id="secrets">—</pre>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Computer</h2>
+    <p id="comp-status" class="muted">No session yet.</p>
+    <img id="shot" class="shot" alt="Last agent screenshot" hidden>
+  </div>
+
+  <div class="panel approvals">
+    <h2>Pending approvals</h2>
+    <ul id="approvals"></ul>
+  </div>
+
+  <div class="panel">
+    <h2>Recent runs</h2>
+    <pre id="runs">Loading…</pre>
+  </div>
+</main>
+<script src="assets/site-nav.js"></script>
+<script src="assets/app-config.js"></script>
+<script src="assets/live-api.js"></script>
+<script>
+(function () {
+  var msg = document.getElementById('msg');
+  var runsEl = document.getElementById('runs');
+  var approvalsEl = document.getElementById('approvals');
+  var compStatus = document.getElementById('comp-status');
+  var shot = document.getElementById('shot');
+  var deptsEl = document.getElementById('depts');
+  var secretsEl = document.getElementById('secrets');
+  var autoBadge = document.getElementById('auto-badge');
+  var siteId = '';
+
+  function setMsg(t) { msg.textContent = t || ''; }
+
+  async function ensureSite() {
+    if (!window.GbLive || !GbLive.base()) throw new Error('API not configured — set GB_API_BASE');
+    var data = await GbLive.listSites();
+    var sites = (data && data.sites) || [];
+    siteId = (GbLive.activeSiteId && GbLive.activeSiteId()) || (sites[0] && sites[0].id) || '';
+    if (siteId && GbLive.setActiveSiteId) GbLive.setActiveSiteId(siteId);
+    if (!siteId) throw new Error('No site — create a company in Admin first');
+    return siteId;
+  }
+
+  async function loadSettings() {
+    await ensureSite();
+    var res = await GbLive.request('/api/sites/current/agent-settings?siteId=' + encodeURIComponent(siteId));
+    var body = await res.json();
+    if (!res.ok) throw new Error(body.error || 'settings failed');
+    var s = body.settings || {};
+    document.getElementById('autonomy').value = s.autonomy || 'suggest';
+    document.getElementById('crawl_limit').value = s.crawl_limit || 40;
+    document.getElementById('repo_url').value = s.repo_url || '';
+    document.getElementById('schedule_enabled').value = String(Boolean(s.schedule_enabled));
+    document.getElementById('brand_name').value = s.brand_name || '';
+    document.getElementById('competitors').value = (s.competitors || []).join(', ');
+    document.getElementById('wordpress_url').value = s.wordpress_url || '';
+    document.getElementById('wordpress_user').value = s.wordpress_user || '';
+    autoBadge.textContent = 'Autonomy: ' + (s.autonomy || 'suggest') +
+      (s.last_wave ? (' · last ' + s.last_wave + (s.last_wave_at ? ' @ ' + s.last_wave_at : '')) : '');
+    deptsEl.innerHTML = (body.departments || []).map(function (d) {
+      return '<span class="chip">' + d + '</span>';
+    }).join('') || '<span class="muted">No departments</span>';
+  }
+
+  async function loadSecrets() {
+    await ensureSite();
+    var res = await GbLive.request('/api/org/secrets?siteId=' + encodeURIComponent(siteId));
+    var body = await res.json();
+    if (!res.ok) { secretsEl.textContent = body.error || 'forbidden'; return; }
+    secretsEl.textContent = JSON.stringify(body.secrets || [], null, 2);
+  }
+
+  async function loadRuns() {
+    await ensureSite();
+    var res = await GbLive.request('/api/agents/runs?siteId=' + encodeURIComponent(siteId));
+    var body = await res.json();
+    if (!res.ok) throw new Error(body.error || 'runs failed');
+    runsEl.textContent = JSON.stringify(body.runs || [], null, 2);
+  }
+
+  async function loadComputer() {
+    await ensureSite();
+    var res = await GbLive.request('/api/agents/computer/' + encodeURIComponent(siteId) + '/status');
+    var body = await res.json();
+    if (!res.ok) { compStatus.textContent = body.error || 'computer unavailable'; return; }
+    var s = body.status || {};
+    compStatus.textContent = (s.reason || (s.ready ? 'ready' : 'idle')) +
+      (s.takeover ? ' — LOGIN TAKEOVER NEEDED' : '') +
+      (s.finalUrl ? ' · ' + s.finalUrl : '') +
+      (s.title ? ' · ' + s.title : '');
+    var shotRes = await GbLive.request('/api/agents/computer/' + encodeURIComponent(siteId) + '/screenshot');
+    if (shotRes.ok) {
+      var shotBody = await shotRes.json();
+      shot.src = 'data:image/png;base64,' + shotBody.base64;
+      shot.hidden = false;
+    } else {
+      shot.hidden = true;
+    }
+  }
+
+  async function loadApprovals() {
+    await ensureSite();
+    var res = await GbLive.request('/api/agents/approvals?siteId=' + encodeURIComponent(siteId));
+    var body = await res.json();
+    if (!res.ok) { approvalsEl.innerHTML = '<li class="muted">' + (body.error || 'forbidden') + '</li>'; return; }
+    var list = (body.approvals || []).filter(function (a) { return a.status === 'pending'; });
+    if (!list.length) { approvalsEl.innerHTML = '<li class="muted">No pending approvals</li>'; return; }
+    approvalsEl.innerHTML = list.map(function (a) {
+      return '<li><span><strong>' + a.kind + '</strong> · ' + a.id.slice(0, 8) + '</span>' +
+        '<span><button type="button" data-id="' + a.id + '" data-status="approved">Approve</button> ' +
+        '<button type="button" class="ghost" data-id="' + a.id + '" data-status="rejected">Reject</button></span></li>';
+    }).join('');
+    approvalsEl.querySelectorAll('button[data-id]').forEach(function (btn) {
+      btn.onclick = async function () {
+        var r = await GbLive.request('/api/agents/approvals/' + encodeURIComponent(btn.dataset.id) + '/decide?siteId=' + encodeURIComponent(siteId), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ status: btn.dataset.status }),
+        });
+        var b = await r.json();
+        setMsg(r.ok ? ('Approval ' + b.approval.status) : (b.error || 'failed'));
+        loadApprovals();
+      };
+    });
+  }
+
+  async function refresh() {
+    setMsg('Refreshing…');
+    try {
+      await loadSettings();
+      await loadSecrets();
+      await loadRuns();
+      await loadComputer();
+      await loadApprovals();
+      setMsg('Up to date');
+    } catch (e) {
+      setMsg(e.message || String(e));
+    }
+  }
+
+  document.getElementById('refresh').onclick = refresh;
+  document.getElementById('save-settings').onclick = async function () {
+    try {
+      await ensureSite();
+      var res = await GbLive.request('/api/sites/current/agent-settings?siteId=' + encodeURIComponent(siteId), {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          autonomy: document.getElementById('autonomy').value,
+          crawl_limit: Number(document.getElementById('crawl_limit').value),
+          repo_url: document.getElementById('repo_url').value,
+          schedule_enabled: document.getElementById('schedule_enabled').value === 'true',
+          brand_name: document.getElementById('brand_name').value,
+          competitors: document.getElementById('competitors').value,
+          wordpress_url: document.getElementById('wordpress_url').value,
+          wordpress_user: document.getElementById('wordpress_user').value,
+        }),
+      });
+      var body = await res.json();
+      if (!res.ok) throw new Error(body.error || 'save failed');
+      setMsg('Settings saved · autonomy=' + body.settings.autonomy);
+      await loadSettings();
+    } catch (e) {
+      setMsg(e.message || String(e));
+    }
+  };
+  document.getElementById('save-secret').onclick = async function () {
+    try {
+      await ensureSite();
+      var res = await GbLive.request('/api/org/secrets?siteId=' + encodeURIComponent(siteId), {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          provider: document.getElementById('secret-provider').value,
+          secret: document.getElementById('secret-value').value,
+        }),
+      });
+      var body = await res.json();
+      if (!res.ok) throw new Error(body.error || 'secret save failed');
+      document.getElementById('secret-value').value = '';
+      setMsg('Secret saved for ' + body.secret.provider);
+      await loadSecrets();
+    } catch (e) {
+      setMsg(e.message || String(e));
+    }
+  };
+  document.getElementById('run').onclick = async function () {
+    try {
+      await ensureSite();
+      var wave = document.getElementById('wave').value;
+      setMsg('Running ' + wave + '…');
+      var res = await GbLive.request('/api/agents/run', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ siteId: siteId, wave: wave }),
+      });
+      var body = await res.json();
+      if (!res.ok) throw new Error(body.error || 'run failed');
+      var director = (body.steps || []).find(function (s) { return s.name === 'director'; }) || {};
+      setMsg('Wave finished in ' + (body.ms || '?') + 'ms · autonomy=' + (body.autonomy || '?') +
+        ' · tasks created: ' + ((director.created || []).length));
+      runsEl.textContent = JSON.stringify(body, null, 2);
+      await loadComputer();
+      await loadApprovals();
+      await loadSettings();
+    } catch (e) {
+      setMsg(e.message || String(e));
+    }
+  };
+
+  refresh();
+})();
+</script>
+</body>
+</html>

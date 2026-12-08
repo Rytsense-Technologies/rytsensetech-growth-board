@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Live SEO & marketing dashboard for rytsensetech.com — data pulled from Search Console, GA4 and Clarity on a schedule via GitHub Actions, served as a static site on Vercel.",
+  "description": "Live SEO & marketing dashboard for rytsensetech.com \u00e2\u20ac\u201d data pulled from Search Console, GA4 and Clarity on a schedule via GitHub Actions, served as a static site on Vercel.",
   "scripts": {
     "fetch-data": "node scripts/fetch-data.mjs",
     "deploy:cf": "node scripts/deploy-cloudflare.mjs",
@@ -12,12 +12,14 @@
     "start": "node server/src/index.js",
     "api": "node server/src/index.js",
     "psi:weekly": "node scripts/psi-weekly.mjs",
-    "test:product": "node --test server/test/scope.test.mjs server/test/psi.test.mjs server/test/jobs-model.test.mjs server/test/team-auth.test.mjs server/test/ack.test.mjs"
+    "test:product": "node --test server/test/scope.test.mjs server/test/psi.test.mjs server/test/jobs-model.test.mjs server/test/team-auth.test.mjs server/test/ack.test.mjs server/test/agents-policy.test.mjs server/test/agents-autonomy.test.mjs server/test/aeo.test.mjs",
+    "playwright:install": "npx playwright install chromium"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",
     "express": "^5.1.0",
-    "googleapis": "^140.0.0"
+    "googleapis": "^140.0.0",
+    "playwright": "^1.65.2"
   },
   "engines": {
     "node": ">=20"
