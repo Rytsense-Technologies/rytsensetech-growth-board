@@ -2,6 +2,7 @@
 
 import { upsertIssue } from '../issues-write.js';
 import { getSiteAgentSettings } from '../settings.js';
+import { safeFetch } from '../net.js';
 
 export const ROLE = 'crawler';
 
@@ -11,20 +12,15 @@ function originOf(domain) {
 }
 
 async function fetchHtml(url, timeoutMs = 12000) {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: ctrl.signal,
-      headers: { 'user-agent': 'SEOBoardCrawler/1.0 (+https://github.com/ArunKanagarajak/seo_board)' },
-    });
-    const html = await res.text();
-    return { ok: res.ok, status: res.status, finalUrl: res.url, html: html.slice(0, 400000) };
-  } finally {
-    clearTimeout(t);
-  }
+  // Restricted egress: private / internal destinations are refused, including via redirects.
+  const res = await safeFetch(url, {
+    method: 'GET',
+    timeoutMs,
+    maxBytes: 1_500_000,
+    headers: { 'user-agent': 'SEOBoardCrawler/1.0 (+https://github.com/ArunKanagarajak/seo_board)' },
+  });
+  const html = await res.text();
+  return { ok: res.ok, status: res.status, finalUrl: res.url, html: html.slice(0, 400000) };
 }
 
 function extractLinks(html, base) {

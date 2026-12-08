@@ -1,6 +1,7 @@
 /** Attach long-form fix briefs onto open high-priority issues (Anthropic when keyed). */
 
-import { resolveApiKey } from '../keys.js';
+import { completeFor, loadRouting } from '../../llm/router.js';
+import { recallPlaybooks, playbookPrompt } from '../playbooks.js';
 import { autonomyAtLeast, getSiteAgentSettings } from '../settings.js';
 
 export const ROLE = 'brief-writer';
@@ -23,48 +24,27 @@ export async function runBriefWriter(db, site, { limit = 5 } = {}) {
     return { role: ROLE, briefs: 0, tools_used: ['issues'] };
   }
 
-  const keyInfo = await resolveApiKey(db, site.organization_id, 'anthropic');
+  const routing = await loadRouting(db, site.id);
   const briefs = [];
 
   for (const issue of issues) {
+    let usedModel = null;
+    // Hermes-style learning: reuse what already worked (Verified fixes) for this kind of issue.
+    const playbooks = await recallPlaybooks(db, site, issue.category);
+    const playbookText = playbookPrompt(playbooks);
     let brief =
       `Fix brief for ${issue.category || 'issue'} on ${issue.url || 'n/a'}.\n` +
       `Suggested action: ${issue.action || 'Triage and fix'}.\n` +
       `Evidence note: ${issue.note || 'n/a'}.\n` +
-      `After shipping live, tick Addressed so verify can prove the fix.`;
+      `After shipping live, tick Addressed so verify can prove the fix.` +
+      (playbooks.length ? `\n\nWhat worked before (verified):\n${playbooks.map((p) => `- ${p.content.slice(0, 300)}`).join('\n')}` : '');
 
-    if (keyInfo.key) {
-      try {
-        const res = await fetch('https://api.anthropic.com/v1/messages', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-api-key': keyInfo.key,
-            'anthropic-version': '2023-06-01',
-          },
-          body: JSON.stringify({
-            model:
-              process.env.ANTHROPIC_MODEL && process.env.ANTHROPIC_MODEL !== 'auto'
-                ? process.env.ANTHROPIC_MODEL
-                : 'claude-sonnet-4-20250514',
-            max_tokens: 400,
-            messages: [
-              {
-                role: 'user',
-                content: `Write a short SEO fix brief (steps + acceptance checks) for: ${JSON.stringify(issue)}. No invented metrics.`,
-              },
-            ],
-          }),
-        });
-        if (res.ok) {
-          const body = await res.json();
-          const text = (body.content || []).map((c) => c.text).filter(Boolean).join('\n');
-          if (text) brief = text.slice(0, 4000);
-        }
-      } catch {
-        /* keep template brief */
-      }
-    }
+    const llm = await completeFor(db, site.organization_id, ROLE, {
+      prompt: `Write a short SEO fix brief (steps + acceptance checks) for: ${JSON.stringify(issue)}. No invented metrics.${playbookText}`,
+      maxTokens: 500,
+    }, { routing });
+    if (llm.ok && llm.text) brief = llm.text.slice(0, 4000);
+    usedModel = llm.ok ? `${llm.provider}:${llm.model}` : usedModel;
 
     await db.from('issue_reviews').insert({
       issue_id: issue.id,
@@ -77,13 +57,12 @@ export async function runBriefWriter(db, site, { limit = 5 } = {}) {
       agents: [ROLE],
     });
 
-    briefs.push({ issueId: issue.id, chars: brief.length, llm: Boolean(keyInfo.key) });
+    briefs.push({ issueId: issue.id, chars: brief.length, model: usedModel, playbooks: playbooks.length });
   }
 
   return {
     role: ROLE,
     briefs: briefs.length,
-    keySource: keyInfo.source,
-    tools_used: ['issues', 'issue_reviews', keyInfo.key ? 'anthropic' : null].filter(Boolean),
+    tools_used: ['issues', 'issue_reviews', 'llm-router', 'playbooks'],
   };
 }

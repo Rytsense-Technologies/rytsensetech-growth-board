@@ -87,6 +87,10 @@ export async function browseUrl(siteId, url, { timeoutMs = 25000 } = {}) {
       headless: true,
       viewport: { width: 1280, height: 720 },
     });
+    // Restricted egress: abort the navigation and every subresource aimed at private hosts.
+    const { assertPublicUrl, browserRouteGuard } = await import('../net.js');
+    assertPublicUrl(url);
+    await context.route('**/*', browserRouteGuard);
     const page = context.pages()[0] || (await context.newPage());
     const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
     const title = await page.title();

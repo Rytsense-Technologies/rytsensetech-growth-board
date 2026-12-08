@@ -14,10 +14,19 @@ const ENV_MAP = {
   gemini: 'GEMINI_API_KEY',
   perplexity: 'PERPLEXITY_API_KEY',
   wordpress: 'WORDPRESS_APP_PASSWORD',
+  deepseek: 'DEEPSEEK_API_KEY',
+  mistral: 'MISTRAL_API_KEY',
+  together: 'TOGETHER_API_KEY',
+  nvidia: 'NVIDIA_API_KEY',
+  huggingface: 'HF_TOKEN',
+  custom: 'CUSTOM_LLM_API_KEY',
 };
 
 /** Providers an org may store in the vault. */
 export const SECRET_PROVIDERS = Object.keys(ENV_MAP);
+
+/** Providers that write to a customer's systems: never fall back to host env for other orgs. */
+export const SHIP_PROVIDERS = new Set(['github', 'cms', 'wordpress']);
 
 async function readVaultSecret(db, vaultSecretId) {
   if (!vaultSecretId || !db) return null;
@@ -42,6 +51,12 @@ export async function resolveApiKey(db, organizationId, provider) {
   if (row?.status === 'connected' && row.vault_secret_id) {
     const secret = await readVaultSecret(db, row.vault_secret_id);
     if (secret) return { key: secret, source: 'org_vault', provider };
+  }
+  // Host env fallback: model / PSI keys only. Write credentials (GitHub, CMS webhook,
+  // WordPress) belong to whoever owns the destination, so a tenant never inherits the
+  // platform's — unless the host explicitly names its own org in PLATFORM_OWNER_ORG_ID.
+  if (SHIP_PROVIDERS.has(provider) && organizationId !== process.env.PLATFORM_OWNER_ORG_ID) {
+    return { key: null, source: 'none', provider };
   }
   const envName = ENV_MAP[provider];
   const envVal = envName ? process.env[envName] : null;

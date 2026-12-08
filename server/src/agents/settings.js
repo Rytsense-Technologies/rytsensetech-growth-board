@@ -69,6 +69,20 @@ export async function upsertSiteAgentSettings(db, site, patch = {}) {
   }
   if (has('wordpress_url')) row.wordpress_url = patch.wordpress_url || null;
   if (has('wordpress_user')) row.wordpress_user = patch.wordpress_user || null;
+  if (has('model_routing')) {
+    const r = typeof patch.model_routing === 'string' ? JSON.parse(patch.model_routing || '{}') : patch.model_routing || {};
+    const clean = { tiers: {}, agents: {} };
+    for (const k of ['tiers', 'agents']) {
+      for (const [name, chain] of Object.entries(r[k] || {})) {
+        const list = (Array.isArray(chain) ? chain : String(chain).split(','))
+          .map((x) => String(x).trim())
+          .filter((x) => /^[a-z]+(:[\w./:@-]+)?$/i.test(x))
+          .slice(0, 10);
+        if (list.length && /^[a-z-]{2,40}$/.test(name)) clean[k][name] = list.join(',');
+      }
+    }
+    row.model_routing = clean;
+  }
   if (has('aeo_prompt_limit')) {
     row.aeo_prompt_limit = Math.min(200, Math.max(1, Number(patch.aeo_prompt_limit) || 15));
   }

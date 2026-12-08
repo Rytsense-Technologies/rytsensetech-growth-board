@@ -4,7 +4,8 @@
  */
 
 import { getSiteAgentSettings } from '../settings.js';
-import { availableProviders, callProvider, ANSWER_ENGINES } from '../../llm/gateway.js';
+import { availableProviders, callProvider } from '../../llm/gateway.js';
+import { loadRouting, resolveChain } from '../../llm/router.js';
 import { detectMention } from '../aeo-lib.js';
 import { upsertIssue } from '../issues-write.js';
 
@@ -15,7 +16,8 @@ const SYSTEM =
 
 export async function runAiVisibility(db, site, { maxPrompts, fetchImpl } = {}) {
   const settings = await getSiteAgentSettings(db, site);
-  const engines = await availableProviders(db, site.organization_id, ANSWER_ENGINES);
+  const chain = resolveChain(ROLE, await loadRouting(db, site.id));
+  const engines = await availableProviders(db, site.organization_id, chain.order);
   if (!engines.length) {
     return { role: ROLE, skipped: true, reason: 'no_model_keys', tools_used: [] };
   }
@@ -36,7 +38,7 @@ export async function runAiVisibility(db, site, { maxPrompts, fetchImpl } = {}) 
   for (const pr of prompts || []) {
     for (const eng of engines) {
       try {
-        const out = await callProvider(eng.name, eng.key, { system: SYSTEM, prompt: pr.prompt, maxTokens: 700 }, { fetchImpl });
+        const out = await callProvider(eng.name, eng.key, { system: SYSTEM, prompt: pr.prompt, maxTokens: 700, model: chain.models[eng.name] }, { fetchImpl });
         const m = detectMention(out.text, { brand, domain: site.domain, competitors }, out.citations);
         checks.push({
           organization_id: site.organization_id,

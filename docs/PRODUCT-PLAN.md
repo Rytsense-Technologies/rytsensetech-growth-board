@@ -43,7 +43,9 @@ What we deliberately skip for now: ads buying, invoicing/collections (not an SEO
 |---|---|---|
 | **OpenClaw** | Open-source personal agent runtime: connects LLMs to chat channels (Slack/WhatsApp/Telegram), skills, cron | **Channel/front door**: let a client's team talk to the SEO department in Slack/WhatsApp. Integrate by calling our REST API as an OpenClaw skill. Don't embed it in the API. |
 | **Hermes Agent** (Nous Research) | Open-source self-improving agent with persistent memory + skills | **Pattern to copy** for `agent_memories` → skills that learn from Verified fixes. Hermes *models* (Nous) also run on Ollama/OpenRouter = free brains via the new LLM gateway. |
-| **Mausbot, Instinct, AnyModelBot** | Could not verify what these are from the names alone | Send links and I'll evaluate. "AnyModelBot"'s idea (any model) is now covered by `server/src/llm/gateway.js`. |
+| **AnyModelBot** (modelflare-ai, MIT) | Local desktop bot app; 70+ models through one paid Modelflare key | Same idea delivered in-product: `custom` provider accepts any OpenAI-compatible gateway (Modelflare, LiteLLM, vLLM, LM Studio) plus 14 named providers. |
+| **MausBot** (OpenMausBot, Apache-2.0 except `enterprise/`) | Desktop/mobile app running a team of agents | Validates the open-core licence shape we use (see BUSINESS-PLAN.md); no code reuse needed. |
+| **Instinct** | Closed, invite-only | Not usable. |
 
 Other OSS that fits directly: **Ollama** (free local models), **OpenRouter** (one key, hundreds of models incl. free tier), **LiteLLM** (if you outgrow our gateway), **Playwright** (already in), **Crawl4AI** (deeper crawling), **Langfuse** (agent tracing/cost), **Postiz** (OSS social scheduling for distribution), **n8n** (customer-side automations via webhooks).
 
@@ -59,7 +61,7 @@ Other OSS that fits directly: **Ollama** (free local models), **OpenRouter** (on
 | Prove | qc-verify, verify, computer | existing |
 | Report / growth | reporter, outreach | existing |
 
-Total after this change: **24 agents + orchestrator, 9 waves** (`aeo-weekly`, `content-engine` added).
+Total: **26 agents + orchestrator, 9 waves** (adds content-reviewer and playbook-learner), reachable from chat agents over MCP.
 
 ## 6. Roadmap
 
@@ -72,6 +74,15 @@ Total after this change: **24 agents + orchestrator, 9 waves** (`aeo-weekly`, `c
 - [x] `publisher`: pushes approved drafts to WordPress as **draft posts** or to a CMS webhook; needs autonomy `ship` + approval.
 - [x] Waves `aeo-weekly`, `content-engine`; API: `/api/sites/current/aeo`, `/api/sites/current/content-drafts`, approve/reject draft.
 - [x] UI: **AI Visibility** page (`aeo.html`) + new waves/keys in Agents.
+
+### Phase 1.5 — Multi-model, multi-agent, safe (this sprint)
+- [x] **Model router** (`server/src/llm/router.js`): tiers fast / writer / judge / answer, per-site overrides (`model_routing`), `provider:model` entries, env `LLM_TIER_*`. New providers: DeepSeek, Mistral, Together, NVIDIA NIM, Hugging Face router, **custom** OpenAI-compatible endpoint.
+- [x] **Writer + reviewer**: content-writer drafts with the writer tier; a *different* model (judge tier) scores the draft and lists invented claims before a human sees it.
+- [x] **Question-miner expansion** on the free/fast tier.
+- [x] **MCP server** (`POST /mcp`, `server/src/mcp/server.js`): 10 tools, scoped org tokens (read / run / approve), so OpenClaw, Hermes, Claude and Cursor can run the department from Slack/WhatsApp/Telegram. Skill files in `integrations/`.
+- [x] **Playbooks** (Hermes-style learning): every live-Verified fix becomes a reusable playbook; brief-writer recalls them; exportable as agentskills.io `SKILL.md` (`get_playbooks`).
+- [x] **Security hardening** from code review: tenant-locked wave runs, site-scoped sync, approvals bound to one exact operation and consumed once, revision-bound draft approval + atomic publish claim, restricted egress (no private/metadata addresses incl. redirects and browser subresources), no host write-credential fallback for tenants, CORS PUT, GSC query sync.
+- Migrations: `0009_safe_approvals.sql`, `0010_model_routing.sql` (local, not yet applied).
 
 ### Phase 2 — Prove growth (next)
 - AI-mention share-of-voice trend chart, competitor leaderboard per prompt.

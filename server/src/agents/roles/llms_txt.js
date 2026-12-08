@@ -2,19 +2,24 @@
 
 import { buildLlmsTxt, parseSitemapUrls } from '../aeo-lib.js';
 import { upsertIssue } from '../issues-write.js';
+import { safeFetch } from '../net.js';
 
 export const ROLE = 'llms-txt';
 
 async function get(url, fetchImpl, timeoutMs = 10000) {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, { redirect: 'follow', signal: ctrl.signal, headers: { 'user-agent': 'SEOBoardAgent/1.0' } });
+    const res = await fetchImpl(url, { method: 'GET', timeoutMs, headers: { 'user-agent': 'SEOBoardAgent/1.0' } });
     return { status: res.status, text: (await res.text()).slice(0, 500000) };
   } catch {
     return { status: 0, text: '' };
-  } finally {
-    clearTimeout(t);
+  }
+}
+
+function sameHostUrl(u, host) {
+  try {
+    return new URL(u).hostname.replace(/^www\./, '') === host.replace(/^www\./, '');
+  } catch {
+    return false;
   }
 }
 
@@ -26,7 +31,7 @@ function meta(html) {
   return { title, description };
 }
 
-export async function runLlmsTxt(db, site, { fetchImpl = fetch, pageLimit = 25 } = {}) {
+export async function runLlmsTxt(db, site, { fetchImpl = safeFetch, pageLimit = 25 } = {}) {
   const host = String(site.domain || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
   if (!host.includes('.')) return { role: ROLE, skipped: true, reason: 'invalid_domain', tools_used: [] };
   const origin = `https://${host}`;
@@ -39,11 +44,20 @@ export async function runLlmsTxt(db, site, { fetchImpl = fetch, pageLimit = 25 }
   const sm = await get(`${origin}/sitemap.xml`, fetchImpl);
   let urls = parseSitemapUrls(sm.text, pageLimit * 3);
   // sitemap index → first child sitemap
-  if (urls.length && urls.every((u) => /\.xml(\?|$)/i.test(u))) {
+  if (urls.length && urls.every((u) => /\.xml(\?|$)/i.test(u)) && sameHostUrl(urls[0], host)) {
     const child = await get(urls[0], fetchImpl);
     urls = parseSitemapUrls(child.text, pageLimit * 3);
   }
-  urls = urls.slice(0, pageLimit);
+  // Only fetch sitemap entries on the site's own host (sitemaps are remote-controlled input).
+  const sameHost = (u) => {
+    try {
+      const h = new URL(u).hostname.replace(/^www\./, '');
+      return h === host.replace(/^www\./, '');
+    } catch {
+      return false;
+    }
+  };
+  urls = urls.filter(sameHost).slice(0, pageLimit);
 
   const pages = [];
   for (const u of urls) {

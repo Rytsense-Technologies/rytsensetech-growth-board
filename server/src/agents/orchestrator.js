@@ -25,6 +25,7 @@ import { runAiVisibility } from './roles/ai_visibility.js';
 import { runContentWriter } from './roles/content_writer.js';
 import { runLlmsTxt } from './roles/llms_txt.js';
 import { runPublisher } from './roles/publisher.js';
+import { learnFromVerified } from './playbooks.js';
 import { logRun, remember, listRuns } from './memory.js';
 import { policySummary } from './policy.js';
 import { getSiteAgentSettings, upsertSiteAgentSettings } from './settings.js';
@@ -63,6 +64,8 @@ export const DEPARTMENT_ROLES = [
   'llms-txt',
   'content-writer',
   'publisher',
+  'content-reviewer',
+  'playbook-learner',
 ];
 
 export const WAVES = [
@@ -103,9 +106,9 @@ async function loadSite(db, siteId) {
 async function maybeSync(db, site) {
   try {
     const { runDailySync } = await import('../jobs.js');
-    const all = await runDailySync(db);
-    const mine = (all.results || []).filter((r) => r.site_id === site.id || r.siteId === site.id);
-    return { ok: true, results: mine.length ? mine : all.results || [], tools_used: ['daily-sync'] };
+    // Scoped to this site only: never touches or reports another tenant's connections.
+    const out = await runDailySync(db, { siteId: site.id });
+    return { ok: true, results: out.results || [], tools_used: ['daily-sync'] };
   } catch (err) {
     return { ok: false, error: String(err.message || err).slice(0, 300), tools_used: ['daily-sync'] };
   }
@@ -247,6 +250,7 @@ export async function runWave(db, { siteId, wave = 'dept-daily', actor = 'agent'
         name: wave === 'audit-full' ? 'qc-verify' : 'verify',
         ...(wave === 'audit-full' ? await runQcVerify(db, site) : await runVerifySample(db, site)),
       });
+      steps.push(await safeStep('playbook-learner', () => learnFromVerified(db, site)));
       steps.push({ name: 'reporter', ...(await runReporter(db, site, steps)) });
     }
 

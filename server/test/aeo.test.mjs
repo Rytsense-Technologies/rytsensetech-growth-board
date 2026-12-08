@@ -114,5 +114,5 @@ test('new waves + agents registered', () => {
   assert.ok(WAVES.includes('aeo-weekly'));
   assert.ok(WAVES.includes('content-engine'));
   for (const r of ['question-miner', 'ai-visibility', 'llms-txt', 'content-writer', 'publisher']) assert.ok(DEPARTMENT_ROLES.includes(r));
-  assert.equal(DEPARTMENT_ROLES.length, 24);
+  assert.equal(DEPARTMENT_ROLES.length, 26);
 });

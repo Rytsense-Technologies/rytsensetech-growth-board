@@ -18,21 +18,23 @@ export async function runFixerPr(db, site, { actor = 'agent' } = {}) {
     return { role: ROLE, skipped: true, reason: 'repo_url_not_configured', tools_used: ['site_agent_settings'] };
   }
 
-  const gate = await assertAllowed(db, {
-    organizationId: site.organization_id,
-    siteId: site.id,
-    action: ACTION.OPEN_PR,
-    actor,
-    payload: { repo_url: settings.repo_url, domain: site.domain },
-  });
-
   const { data: tasks } = await db
     .from('tasks')
     .select('id, title, details, priority')
     .eq('site_id', site.id)
     .neq('status', 'done')
     .eq('team', 'SEO')
+    .order('id', { ascending: true })
     .limit(5);
+
+  // Approval covers this repo + exactly these tasks on this site.
+  const gate = await assertAllowed(db, {
+    organizationId: site.organization_id,
+    siteId: site.id,
+    action: ACTION.OPEN_PR,
+    actor,
+    payload: { repo_url: settings.repo_url, domain: site.domain, taskIds: (tasks || []).map((t) => t.id) },
+  });
 
   const branch = `seo-board/agent-fix-${Date.now().toString(36)}`;
   const body = [

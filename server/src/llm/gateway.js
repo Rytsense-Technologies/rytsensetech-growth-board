@@ -39,6 +39,38 @@ export const PROVIDERS = {
     model: () => process.env.PERPLEXITY_MODEL || 'sonar',
     searchGrounded: true,
   },
+  deepseek: {
+    kind: 'openai',
+    url: 'https://api.deepseek.com/v1/chat/completions',
+    model: () => process.env.DEEPSEEK_MODEL || 'deepseek-chat',
+  },
+  mistral: {
+    kind: 'openai',
+    url: 'https://api.mistral.ai/v1/chat/completions',
+    model: () => process.env.MISTRAL_MODEL || 'mistral-small-latest',
+  },
+  together: {
+    kind: 'openai',
+    url: 'https://api.together.xyz/v1/chat/completions',
+    model: () => process.env.TOGETHER_MODEL || 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+  },
+  nvidia: {
+    kind: 'openai',
+    url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    model: () => process.env.NVIDIA_MODEL || 'meta/llama-3.3-70b-instruct',
+  },
+  huggingface: {
+    kind: 'openai',
+    url: 'https://router.huggingface.co/v1/chat/completions',
+    model: () => process.env.HUGGINGFACE_MODEL || 'meta-llama/Llama-3.3-70B-Instruct',
+  },
+  /** Any OpenAI-compatible server: LiteLLM, vLLM, LM Studio, LocalAI, Modelflare, a company gateway… */
+  custom: {
+    kind: 'openai',
+    optionalKey: true,
+    url: () => `${String(process.env.CUSTOM_LLM_BASE_URL || '').replace(/\/$/, '')}/chat/completions`,
+    model: () => process.env.CUSTOM_LLM_MODEL || 'default',
+  },
   ollama: {
     kind: 'openai',
     keyless: true,
@@ -120,6 +152,7 @@ export async function availableProviders(db, organizationId, candidates = defaul
     }
     const k = await resolveApiKey(db, organizationId, name);
     if (k.key) out.push({ name, key: k.key, source: k.source });
+    else if (p.optionalKey && process.env.CUSTOM_LLM_BASE_URL) out.push({ name, key: null, source: 'host_env' });
   }
   return out;
 }
@@ -144,12 +177,12 @@ export async function callProvider(providerName, key, opts, { timeoutMs = 45000,
 /**
  * Complete with fallback. Returns { ok, text, provider, model, errors } — never throws.
  */
-export async function complete(db, organizationId, opts, { order, fetchImpl } = {}) {
+export async function complete(db, organizationId, opts, { order, fetchImpl, models = {} } = {}) {
   const providers = await availableProviders(db, organizationId, order || defaultOrder());
   const errors = [];
   for (const p of providers) {
     try {
-      const out = await callProvider(p.name, p.key, opts, { fetchImpl });
+      const out = await callProvider(p.name, p.key, { ...opts, model: opts.model || models[p.name] }, { fetchImpl });
       if (out.text) return { ok: true, ...out, errors };
       errors.push(`${p.name}: empty`);
     } catch (err) {

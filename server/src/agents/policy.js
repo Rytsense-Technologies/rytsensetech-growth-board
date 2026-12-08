@@ -1,6 +1,7 @@
 /** Approval / autonomy gates for agent actions. */
 
 import { autonomyAtLeast, getSiteAgentSettings } from './settings.js';
+import { fingerprint } from './hash.js';
 
 export const ACTION = {
   BROWSER_LOGIN: 'browser_login',
@@ -42,6 +43,16 @@ export async function assertAutonomy(db, site, neededLevel) {
   };
 }
 
+/** Stable fingerprint of an operation: site + action + exact payload. */
+export function operationKey(action, siteId, payload) {
+  return fingerprint({ action, siteId: siteId || null, payload: payload || {} });
+}
+
+/**
+ * Gate a risky action. Approvals are bound to ONE exact operation (site + action + payload
+ * fingerprint) and are consumed atomically, so an approval can never be replayed for a
+ * different site, a changed payload, or a second overlapping run.
+ */
 export async function assertAllowed(db, { organizationId, siteId, action, actor, payload }) {
   if (action === ACTION.CREATE_TASK || action === ACTION.RUN_WAVE) {
     return { allowed: true, mode: 'auto' };
@@ -52,17 +63,39 @@ export async function assertAllowed(db, { organizationId, siteId, action, actor,
   if (!db) {
     return { allowed: false, mode: 'denied', reason: 'database_required_for_approval' };
   }
-  const { data, error } = await db
+  const opKey = operationKey(action, siteId, payload);
+
+  // Atomic claim: only one caller can flip approved → consumed.
+  let claim = db
     .from('agent_approvals')
-    .select('id, status')
+    .update({ status: 'consumed', used_at: new Date().toISOString() })
     .eq('organization_id', organizationId)
     .eq('kind', action)
-    .eq('status', 'approved')
-    .order('decided_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .eq('op_key', opKey)
+    .eq('status', 'approved');
+  claim = siteId ? claim.eq('site_id', siteId) : claim.is('site_id', null);
+  const { data: claimed, error } = await claim.select('id').limit(1);
   if (error) return { allowed: false, mode: 'denied', reason: error.message };
-  if (data) return { allowed: true, mode: 'approved', approvalId: data.id };
+  if (claimed && claimed.length) return { allowed: true, mode: 'approved', approvalId: claimed[0].id, opKey };
+
+  // Already waiting for a human on this exact operation? Don't create duplicates.
+  const { data: pendingRows } = await db
+    .from('agent_approvals')
+    .select('id')
+    .eq('organization_id', organizationId)
+    .eq('kind', action)
+    .eq('op_key', opKey)
+    .eq('status', 'pending')
+    .limit(1);
+  if (pendingRows && pendingRows.length) {
+    return {
+      allowed: false,
+      mode: 'pending_approval',
+      approvalId: pendingRows[0].id,
+      opKey,
+      reason: `${action} is waiting for human approval`,
+    };
+  }
 
   const { data: pending, error: pErr } = await db
     .from('agent_approvals')
@@ -71,6 +104,7 @@ export async function assertAllowed(db, { organizationId, siteId, action, actor,
       site_id: siteId || null,
       kind: action,
       status: 'pending',
+      op_key: opKey,
       payload: payload || {},
       created_by: actor || 'agent',
     })
@@ -81,6 +115,7 @@ export async function assertAllowed(db, { organizationId, siteId, action, actor,
     allowed: false,
     mode: 'pending_approval',
     approvalId: pending.id,
+    opKey,
     reason: `${action} requires human approval before the agent may proceed`,
   };
 }
@@ -90,6 +125,6 @@ export function policySummary() {
     autoAllow: [...AUTO_ALLOW],
     alwaysApproval: [...ALWAYS_APPROVE],
     autonomyLevels: ['off', 'suggest', 'task', 'pr', 'ship'],
-    note: 'Default autonomy=suggest (issues/briefs). task creates Team Tasks. pr/ship need higher autonomy + approvals for risky acts.',
+    note: 'Default autonomy=suggest (issues/briefs). task creates Team Tasks. pr/ship need higher autonomy + approvals for risky acts. Each approval covers one exact operation on one site and is consumed on use.',
   };
 }

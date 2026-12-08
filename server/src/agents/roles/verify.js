@@ -1,5 +1,7 @@
 /** verify-runner: spot-check a sample of open high-priority URLs with live HTTP. */
 
+import { safeFetch } from '../net.js';
+
 export const ROLE = 'verify-runner';
 
 export async function runVerifySample(db, site, { limit = 5 } = {}) {
@@ -15,7 +17,7 @@ export async function runVerifySample(db, site, { limit = 5 } = {}) {
   const probes = [];
   for (const issue of httpUrls) {
     try {
-      const res = await fetch(issue.url, { method: 'GET', redirect: 'follow' });
+      const res = await safeFetch(issue.url, { method: 'GET', timeoutMs: 12000 });
       probes.push({
         issueId: issue.id,
         url: issue.url,

@@ -46,6 +46,7 @@ import {
   AUTONOMY,
 } from './agents/settings.js';
 import { upsertOrgSecret, listOrgSecretStatus } from './agents/keys.js';
+import { createMcpHandler, newToken, hashToken } from './mcp/server.js';
 
 const envFile = join(dirname(fileURLToPath(import.meta.url)), '..', '.env');
 if (existsSync(envFile)) {
@@ -68,7 +69,7 @@ function json(res, data, status = 200) {
   res.set('access-control-allow-origin', corsOrigin(res.req));
   res.set('vary', 'Origin');
   res.set('access-control-allow-headers', 'authorization, content-type, x-cron-secret, x-support-org');
-  res.set('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  res.set('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   return res.status(status).json(data);
 }
 
@@ -194,6 +195,9 @@ export function createApp() {
     }
     json(res, sessionBody(result.data));
   });
+
+  // MCP endpoint for OpenClaw / Hermes / Claude / Cursor (org agent token auth, not user sessions).
+  app.all('/mcp', createMcpHandler({ getDb: () => supabaseAdmin(), runWave }));
 
   app.use('/api', (req, res, next) => {
     const path = req.path || '';
@@ -826,6 +830,8 @@ export function createApp() {
       })
       .eq('id', req.params.id)
       .eq('organization_id', site.row.organization_id)
+      .eq('site_id', site.row.id)
+      .eq('status', 'pending')
       .select('id, kind, status')
       .maybeSingle();
     if (error) return json(res, { error: error.message }, 500);
@@ -853,7 +859,11 @@ export function createApp() {
       if (!canWriteTask(site.role) && !actor.isPlatformAdmin) {
         return json(res, { error: 'forbidden' }, 403);
       }
-      siteId = siteId || site.row.id;
+      // Only the site the caller is authorized for may run; a conflicting body id is refused.
+      if (siteId && siteId !== site.row.id) {
+        return json(res, { error: 'siteId does not match the authorized site' }, 403);
+      }
+      siteId = site.row.id;
     }
     if (!siteId) return json(res, { error: 'siteId required' }, 400);
 
@@ -962,14 +972,81 @@ export function createApp() {
     if (!canWriteTask(site.role) && !actor.isPlatformAdmin) return json(res, { error: 'forbidden' }, 403);
     const status = String((req.body && req.body.status) || '');
     if (!['approved', 'rejected', 'draft'].includes(status)) return json(res, { error: 'status must be approved|rejected|draft' }, 400);
-    const patch = { status, decided_by: actor.email || actor.userId, updated_at: new Date().toISOString() };
-    if (req.body && typeof req.body.body_md === 'string') patch.body_md = req.body.body_md.slice(0, 60000);
-    if (req.body && typeof req.body.title === 'string') patch.title = req.body.title.slice(0, 200);
+    const { data: current, error: cErr } = await req.db.from('content_drafts')
+      .select('id, status, title, slug, meta_description, body_md, schema_jsonld')
+      .eq('id', req.params.id).eq('site_id', site.row.id).maybeSingle();
+    if (cErr) return json(res, { error: cErr.message }, 400);
+    if (!current) return json(res, { error: 'not found' }, 404);
+    if (['publishing', 'published'].includes(current.status)) {
+      return json(res, { error: `draft is ${current.status}; it can no longer change` }, 409);
+    }
+    const next = { ...current };
+    if (req.body && typeof req.body.body_md === 'string') next.body_md = req.body.body_md.slice(0, 60000);
+    if (req.body && typeof req.body.title === 'string') next.title = req.body.title.slice(0, 200);
+    const { draftRevision } = await import('./agents/hash.js');
+    const patch = {
+      status,
+      title: next.title,
+      body_md: next.body_md,
+      decided_by: actor.email || actor.userId,
+      // Approval is bound to this exact revision; the publisher refuses anything else.
+      approved_revision: status === 'approved' ? draftRevision(next) : null,
+      updated_at: new Date().toISOString(),
+    };
     const { data, error } = await req.db.from('content_drafts').update(patch)
-      .eq('id', req.params.id).eq('site_id', site.row.id).select('id, status').maybeSingle();
+      .eq('id', req.params.id).eq('site_id', site.row.id).eq('status', current.status)
+      .select('id, status').maybeSingle();
+    if (error) return json(res, { error: error.message }, 400);
+    if (!data) return json(res, { error: 'draft changed concurrently; reload and retry' }, 409);
+    json(res, { ok: true, draft: data });
+  });
+
+  // Agent tokens for MCP clients. Plain token is shown once; only its hash is stored.
+  app.get('/api/org/agent-tokens', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canAdminOrg(site.role) && !actor.isPlatformAdmin) return json(res, { error: 'forbidden' }, 403);
+    const { data, error } = await req.db.from('agent_api_tokens')
+      .select('id, name, site_id, scopes, created_by, created_at, last_used_at, revoked_at')
+      .eq('organization_id', site.row.organization_id).order('created_at', { ascending: false }).limit(100);
+    if (error) return json(res, { error: error.message, hint: 'apply supabase/migrations/0010_model_routing.sql' }, 500);
+    json(res, { tokens: data || [] });
+  });
+
+  app.post('/api/org/agent-tokens', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canAdminOrg(site.role) && !actor.isPlatformAdmin) return json(res, { error: 'forbidden' }, 403);
+    const name = String((req.body && req.body.name) || 'MCP client').slice(0, 80);
+    const scopes = ['read'].concat(((req.body && req.body.scopes) || []).filter((x) => ['run', 'approve'].includes(x)));
+    const token = newToken();
+    const { data, error } = await req.db.from('agent_api_tokens').insert({
+      organization_id: site.row.organization_id,
+      site_id: site.row.id,
+      name,
+      token_hash: hashToken(token),
+      scopes: [...new Set(scopes)],
+      created_by: actor.email || actor.userId,
+    }).select('id, name, scopes, site_id').single();
+    if (error) return json(res, { error: error.message }, 400);
+    json(res, { ok: true, token, tokenInfo: data, note: 'Copy this token now; it is not shown again.' });
+  });
+
+  app.post('/api/org/agent-tokens/:id/revoke', async (req, res) => {
+    const actor = await actorFrom(req, req.db);
+    if (!requireActor(actor, res)) return;
+    const site = await resolveSite(req, actor);
+    if (site.error) return json(res, { error: site.error }, site.status);
+    if (!canAdminOrg(site.role) && !actor.isPlatformAdmin) return json(res, { error: 'forbidden' }, 403);
+    const { data, error } = await req.db.from('agent_api_tokens').update({ revoked_at: new Date().toISOString() })
+      .eq('id', req.params.id).eq('organization_id', site.row.organization_id).select('id').maybeSingle();
     if (error) return json(res, { error: error.message }, 400);
     if (!data) return json(res, { error: 'not found' }, 404);
-    json(res, { ok: true, draft: data });
+    json(res, { ok: true });
   });
 
   app.get('/api/llm/providers', async (req, res) => {
@@ -979,7 +1056,11 @@ export function createApp() {
     if (site.error) return json(res, { error: site.error }, site.status);
     const { availableProviders, PROVIDERS, defaultOrder } = await import('./llm/gateway.js');
     const ready = await availableProviders(req.db, site.row.organization_id, Object.keys(PROVIDERS));
+    const { resolveChain, TIERS, loadRouting } = await import('./llm/router.js');
+    const routing = await loadRouting(req.db, site.row.id);
     json(res, {
+      tiers: Object.fromEntries(TIERS.map((t) => [t, resolveChain(`__tier_${t}`, { ...routing, agentTiers: { [`__tier_${t}`]: t } }).order])),
+      routing,
       order: defaultOrder(),
       providers: Object.keys(PROVIDERS).map((name) => ({ name, ready: ready.some((r) => r.name === name), source: ready.find((r) => r.name === name)?.source || 'none' })),
     });
