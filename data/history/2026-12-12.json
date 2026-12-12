@@ -1,27 +1,27 @@
 {
   "date": "2026-12-12",
-  "updatedAt": "2026-12-12T04:51:25Z",
+  "updatedAt": "2026-12-12T05:48:21Z",
   "gsc": {
     "current": {
       "clicks": 799,
-      "impressions": 141857,
+      "impressions": 142005,
       "ctr": 0.56,
       "position": 28.2
     },
     "change": {
       "clicks": 75,
       "clicksPercent": 10.36,
-      "impressions": 21511,
-      "impressionsPercent": 17.87,
+      "impressions": 21659,
+      "impressionsPercent": 18.0,
       "ctr": -0.04,
       "position": -6.9
     }
   },
   "ga4": {
-    "sessions": 4399,
-    "activeUsers": 3558,
-    "engagementRate": 0.4719,
-    "pageViews": 8334
+    "sessions": 4400,
+    "activeUsers": 3561,
+    "engagementRate": 0.4718,
+    "pageViews": 8338
   },
   "clarityStatus": "ok",
   "githubStatus": "ok"
