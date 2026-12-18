@@ -669,7 +669,7 @@
         })
       : fetch('/api/tasks', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('gb-access-token') || '') },
       body: JSON.stringify({
         title: title,
         details: details,

@@ -4,19 +4,11 @@
  * POST /api/tasks — create custom task { title, details?, team?, priority?, status?, dueDate?, assignee?, owner? }
  * KV key "tasks": { overrides:{}, created:[], updatedAt }
  */
+import { responder, preflight, requireAuth } from '../_lib/auth.js';
+
+const METHODS = 'GET, POST, OPTIONS';
 const KEY = 'tasks';
 const ACTIVITY_KEY = 'activity';
-
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store',
-    },
-  });
-}
 
 async function loadSeed(request) {
   try {
@@ -102,6 +94,7 @@ function normalizeTeam(ownerOrTeam) {
 
 export async function onRequestGet(context) {
   const { env, request } = context;
+  const json = responder(request, METHODS);
   const seed = await loadSeed(request);
   const store = await loadStore(env);
   const seeded = (seed.tasks || []).map((t) =>
@@ -131,6 +124,9 @@ export async function onRequestGet(context) {
 
 export async function onRequestPost(context) {
   const { env, request } = context;
+  const json = responder(request, METHODS);
+  const denied = await requireAuth(request, env, json);
+  if (denied) return denied;
   if (!env.FIXES) return json({ error: 'FIXES_KV_UNBOUND' }, 503);
   let body = {};
   try {
@@ -253,13 +249,6 @@ export async function onRequestPost(context) {
   return json({ ok: true, task });
 }
 
-export async function onRequestOptions() {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    },
-  });
+export async function onRequestOptions({ request }) {
+  return preflight(request, METHODS);
 }

@@ -609,7 +609,7 @@
     item.done=!!ev.target.checked; item.doneAt=item.done?new Date().toISOString():null; item.doneBy=item.done?'dashboard':null;
     renderFixes(); persistLocal();
     if(state.fixes.source==='api'){
-      try{await fetch('/api/fixes/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({done:item.done,doneBy:'dashboard'})})}catch(e){}
+      try{await fetch('/api/fixes/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(localStorage.getItem('gb-access-token')||'')},body:JSON.stringify({done:item.done,doneBy:'dashboard'})})}catch(e){}
     }
   });
   document.addEventListener('gb-ack-changed', function(){

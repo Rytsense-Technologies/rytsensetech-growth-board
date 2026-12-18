@@ -438,7 +438,7 @@
 
   async function patch(id, body){
     try{
-      var res=await fetch('/api/tasks/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      var res=await fetch('/api/tasks/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(localStorage.getItem('gb-access-token')||'')},body:JSON.stringify(body)});
       if(res.ok) return await res.json();
       if(res.status===503){ applyLocal(id,body); return {local:true}; }
       throw new Error('fail');
@@ -535,7 +535,7 @@
       owner:document.getElementById('n-team').value==='Development'?'Dev':document.getElementById('n-team').value
     };
     try{
-      var res=await fetch('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      var res=await fetch('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(localStorage.getItem('gb-access-token')||'')},body:JSON.stringify(body)});
       if(!res.ok && res.status!==503) throw new Error('create failed');
       if(res.status===503){
         body.id='T-local-'+Date.now(); body.source='custom'; body.notes=[]; body.createdAt=new Date().toISOString(); body.rationale=body.details;
@@ -556,7 +556,7 @@
     if(!name) return;
     var member={name:name, team:document.getElementById('t-team').value};
     try{
-      var res=await fetch('/api/team',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'add',member:member})});
+      var res=await fetch('/api/team',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(localStorage.getItem('gb-access-token')||'')},body:JSON.stringify({action:'add',member:member})});
       if(res.ok){ var data=await res.json(); state.team=data.members; }
       else if(res.status===503){
         member.id='m-local-'+Date.now(); member.color='#0d9488'; state.team.push(member);
@@ -572,7 +572,7 @@
     var btn=ev.target.closest('[data-rm]'); if(!btn) return;
     var id=btn.getAttribute('data-rm');
     try{
-      var res=await fetch('/api/team',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'remove',id:id})});
+      var res=await fetch('/api/team',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(localStorage.getItem('gb-access-token')||'')},body:JSON.stringify({action:'remove',id:id})});
       if(res.ok){ var data=await res.json(); state.team=data.members; }
       else state.team=state.team.filter(function(m){return m.id!==id});
     }catch(e){ state.team=state.team.filter(function(m){return m.id!==id}); }

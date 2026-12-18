@@ -2,19 +2,11 @@
  * POST /api/tasks/:id — patch task fields + optional note
  * Supports seed ids and custom created ids in KV.
  */
+import { responder, preflight, requireAuth } from '../../_lib/auth.js';
+
+const METHODS = 'POST, OPTIONS';
 const KEY = 'tasks';
 const ACTIVITY_KEY = 'activity';
-
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store',
-    },
-  });
-}
 
 async function loadStore(env) {
   const raw = await env.FIXES.get(KEY);
@@ -68,6 +60,9 @@ async function appendActivity(env, entry) {
 
 export async function onRequestPost(context) {
   const { env, params, request } = context;
+  const json = responder(request, METHODS);
+  const denied = await requireAuth(request, env, json);
+  if (denied) return denied;
   if (!env.FIXES) return json({ error: 'FIXES_KV_UNBOUND' }, 503);
   const id = params.id;
   if (!id) return json({ error: 'missing id' }, 400);
@@ -159,13 +154,6 @@ export async function onRequestPost(context) {
   return json({ ok: true, task: { ...base, ...store.overrides[id] } });
 }
 
-export async function onRequestOptions() {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    },
-  });
+export async function onRequestOptions({ request }) {
+  return preflight(request, METHODS);
 }
