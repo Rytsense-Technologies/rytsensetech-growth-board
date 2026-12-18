@@ -9,6 +9,7 @@ import {
   canAsk,
   canReadOrg,
   canWriteTask,
+  hostOrgId,
 } from './scope.js';
 import { answerAsk, runDailySync, runWeeklyReview } from './jobs.js';
 import { runPSISync } from './jobs/sync-psi.js';
@@ -60,13 +61,21 @@ if (existsSync(envFile)) {
   }
 }
 
+// Origins allowed to call the API from a browser: local dev, the Pages project (and its
+// previews), plus PUBLIC_APP_URL and any comma-separated CORS_ORIGINS. Never '*'.
+function allowedOrigins() {
+  return [process.env.PUBLIC_APP_URL, ...String(process.env.CORS_ORIGINS || '').split(',')]
+    .map((o) => String(o || '').trim().replace(/\/$/, ''))
+    .filter((o) => o && o !== '*');
+}
+
 function corsOrigin(req) {
   const origin = (req && req.get && req.get('origin')) || '';
   if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return origin;
   if (/^https:\/\/([a-z0-9-]+\.)?rytsensetech-growth-board\.pages\.dev$/i.test(origin)) return origin;
-  const allowed = (process.env.PUBLIC_APP_URL || '*').replace(/\/$/, '');
-  if (origin && (allowed === '*' || origin === allowed)) return origin || allowed;
-  return allowed;
+  const allowed = allowedOrigins();
+  if (origin && allowed.includes(origin)) return origin;
+  return allowed[0] || 'https://rytsensetech-growth-board.pages.dev';
 }
 
 // Small in-memory limiter for /api/auth/login: LOGIN_MAX_TRIES per IP per LOGIN_WINDOW_MS.
@@ -578,6 +587,8 @@ export function createApp() {
         detail: 'Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI on Render (callback must be https://…onrender.com/api/oauth/google/callback).',
       }, 503);
     }
+    const state = signState({ siteId: site.row.id, userId: actor.userId });
+    if (!state) return json(res, { error: 'oauth_state_unavailable', detail: 'Set SESSION_SECRET on the API host.' }, 503);
     const client = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI);
     const url = client.generateAuthUrl({
       access_type: 'offline',
@@ -586,7 +597,7 @@ export function createApp() {
         'https://www.googleapis.com/auth/webmasters.readonly',
         'https://www.googleapis.com/auth/analytics.readonly',
       ],
-      state: JSON.stringify({ siteId: site.row.id, userId: actor.userId }),
+      state,
     });
     // Browser nav links cannot send Bearer; UI requests ?format=json then redirects.
     if (String(req.query.format || '') === 'json' || /application\/json/i.test(String(req.headers.accept || ''))) {
@@ -598,10 +609,12 @@ export function createApp() {
   app.get('/api/oauth/google/callback', async (req, res) => {
     const db = supabaseAdmin();
     if (!db) return json(res, { error: 'database not configured' }, 503);
+    // State is HMAC-signed with an expiry at /start; refuse anything else before using the code.
+    const state = verifyState(req.query.state);
+    if (!state || !state.siteId) return json(res, { error: 'invalid or expired oauth state' }, 400);
     const client = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI);
     const { tokens } = await client.getToken(req.query.code);
     if (!tokens.refresh_token) return json(res, { error: 'no refresh token' }, 400);
-    const state = JSON.parse(req.query.state || '{}');
     const secretName = 'gsc-' + state.siteId;
     const { data: site } = await db.from('sites').select('id, organization_id, domain').eq('id', state.siteId).single();
     if (!site) return json(res, { error: 'site not found' }, 404);
@@ -639,7 +652,9 @@ export function createApp() {
     }
     if (error) return json(res, { error: error.message }, 500);
     client.setCredentials({ refresh_token: tokens.refresh_token });
-    let gscProperty = process.env.GSC_SITE_URL || null;
+    // Host env properties describe the host's own site only; other companies never get them.
+    const isHost = site.organization_id === hostOrgId();
+    let gscProperty = (isHost && process.env.GSC_SITE_URL) || null;
     try {
       const sc = google.searchconsole({ version: 'v1', auth: client });
       const listed = await sc.sites.list();
@@ -650,7 +665,7 @@ export function createApp() {
         || gscProperty
         || (host ? `https://${host}/` : null);
     } catch { /* keep env / fallback */ }
-    let ga4Property = process.env.GA4_PROPERTY_ID || null;
+    let ga4Property = (isHost && process.env.GA4_PROPERTY_ID) || null;
     if (ga4Property && !String(ga4Property).startsWith('properties/')) {
       ga4Property = 'properties/' + ga4Property;
     }
@@ -689,7 +704,7 @@ export function createApp() {
       external_property_id: ga4Property,
       last_error: ga4Property ? null : 'Set GA4_PROPERTY_ID on Render (e.g. properties/423166919)',
     }, { onConflict: 'site_id,provider' });
-    if (process.env.CLARITY_URL) {
+    if (isHost && process.env.CLARITY_URL) {
       await db.from('connections').upsert({
         organization_id: site.organization_id,
         site_id: site.id,
@@ -1163,7 +1178,7 @@ export function createApp() {
   });
 
   // Claude Desktop / scheduler bridge: push the same latest.json body into Supabase overview.
-  // Auth: Authorization: Bearer <CRON_SECRET>  (same as other /api/jobs/*)
+  // Auth: x-cron-secret: <CRON_SECRET>  (same as other /api/jobs/*)
   app.post('/api/jobs/import-overview', async (req, res) => {
     if (!cronOk(req)) return json(res, { error: 'forbidden' }, 403);
     const db = supabaseAdmin();
@@ -1183,7 +1198,7 @@ export function createApp() {
         updated_at: updatedAt,
       });
       if (error) throw error;
-      if (process.env.CLARITY_URL) {
+      if (process.env.CLARITY_URL && orgId === hostOrgId()) {
         await db.from('connections').upsert({
           organization_id: orgId,
           site_id: siteId,
@@ -1255,11 +1270,15 @@ export function createApp() {
 
 function cronOk(req) {
   const secret = process.env.CRON_SECRET;
-  return secret && req.get('x-cron-secret') === secret;
+  if (!secret) return false;
+  return safeEqual(req.get('x-cron-secret') || '', secret);
 }
 
 function csv(value) {
-  return '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"';
+  let text = String(value == null ? '' : value);
+  // Stop spreadsheet apps from running a cell as a formula.
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
 }
 
 function toTask(row) {
