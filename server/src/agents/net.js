@@ -160,6 +160,18 @@ export async function safeFetch(rawUrl, init = {}) {
   }
 }
 
+/**
+ * Egress-checked fetch for status probes (verify / live probe). Same policy as safeFetch;
+ * tests swap the implementation with __setProbeFetch instead of patching global fetch.
+ */
+let probeImpl = null;
+export function probeFetch(url, init) {
+  return (probeImpl || safeFetch)(url, init);
+}
+export function __setProbeFetch(fn) {
+  probeImpl = fn || null;
+}
+
 /** Playwright route guard: abort any browser request (incl. subresources) to private hosts. */
 export async function browserRouteGuard(route) {
   try {

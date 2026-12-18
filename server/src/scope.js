@@ -1,6 +1,12 @@
 export const RYTSENSE_ORG = '11111111-1111-4111-8111-111111111111';
 export const RYTSENSE_SITE = '22222222-2222-4222-8222-222222222222';
 
+/** The org that owns this deployment. Host-level analytics (GSC_SITE_URL, GA4_PROPERTY_ID,
+ * CLARITY_URL) describe this org's site only and must never be applied to another company. */
+export function hostOrgId() {
+  return process.env.PLATFORM_OWNER_ORG_ID || RYTSENSE_ORG;
+}
+
 export function membershipFor(actor, organizationId) {
   if (!actor || !organizationId) return null;
   return (actor.memberships || []).find((m) => m.organization_id === organizationId) || null;

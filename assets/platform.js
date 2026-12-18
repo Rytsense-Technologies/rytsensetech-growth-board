@@ -2097,7 +2097,7 @@
     try {
       var res = await fetch('/api/goals', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('gb-access-token') || '') },
         body: JSON.stringify({ id: id, target: target }),
       });
       if (res.ok) {
@@ -2124,7 +2124,7 @@
     try {
       var res = await fetch('/api/activity', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('gb-access-token') || '') },
         body: JSON.stringify(payload),
       });
       if (res.ok) {

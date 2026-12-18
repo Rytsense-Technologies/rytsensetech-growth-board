@@ -190,7 +190,7 @@ PATH C — device_bash available: also run `npm run deploy:cf` immediately (fast
 PATH D — Push overview into Supabase (required for live Growth Board API / Addressed verify):
    After writing data/latest.json, POST the same JSON object to Render:
      POST https://rytsensetech-growth-board.onrender.com/api/jobs/import-overview
-     Authorization: Bearer <CRON_SECRET from Render env>
+     x-cron-secret: <CRON_SECRET from Render env>
      Content-Type: application/json
      Body: full latest.json object
    This updates site_snapshots.overview so Pages+API show today's numbers (not a stale Oct snapshot).

@@ -3,18 +3,10 @@
  * POST /api/activity — append {date, who, activityType, url, note}
  * Reuses FIXES KV namespace with key "activity"
  */
-const KEY = 'activity';
+import { responder, preflight, requireAuth } from '../_lib/auth.js';
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store',
-    },
-  });
-}
+const METHODS = 'GET, POST, OPTIONS';
+const KEY = 'activity';
 
 async function loadKv(env) {
   if (!env.FIXES) return null;
@@ -29,6 +21,7 @@ async function loadKv(env) {
 
 export async function onRequestGet(context) {
   const { env, request } = context;
+  const json = responder(request, METHODS);
   let seed = { entries: [] };
   try {
     const origin = new URL(request.url).origin;
@@ -51,6 +44,9 @@ export async function onRequestGet(context) {
 
 export async function onRequestPost(context) {
   const { env, request } = context;
+  const json = responder(request, METHODS);
+  const denied = await requireAuth(request, env, json);
+  if (denied) return denied;
   if (!env.FIXES) return json({ error: 'FIXES_KV_UNBOUND' }, 503);
   let body = {};
   try {
@@ -73,13 +69,6 @@ export async function onRequestPost(context) {
   return json({ ok: true, entry });
 }
 
-export async function onRequestOptions() {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    },
-  });
+export async function onRequestOptions({ request }) {
+  return preflight(request, METHODS);
 }

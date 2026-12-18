@@ -1,18 +1,10 @@
 /**
  * POST /api/fixes/:id — toggle done state in KV; append activity entry
  */
-const STATE_KEY = 'state';
+import { responder, preflight, requireAuth } from '../../_lib/auth.js';
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store',
-    },
-  });
-}
+const METHODS = 'POST, OPTIONS';
+const STATE_KEY = 'state';
 
 async function readState(env) {
   const raw = await env.FIXES.get(STATE_KEY);
@@ -26,6 +18,9 @@ async function readState(env) {
 
 export async function onRequestPost(context) {
   const { env, params, request } = context;
+  const json = responder(request, METHODS);
+  const denied = await requireAuth(request, env, json);
+  if (denied) return denied;
   if (!env.FIXES) {
     return json({ error: 'FIXES_KV_UNBOUND' }, 503);
   }
@@ -64,13 +59,6 @@ export async function onRequestPost(context) {
   return json({ id, done, doneAt, doneBy, ok: true });
 }
 
-export async function onRequestOptions() {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    },
-  });
+export async function onRequestOptions({ request }) {
+  return preflight(request, METHODS);
 }
