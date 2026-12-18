@@ -1,13 +1,15 @@
 // Live probes for one Addressed claim. Never invent metrics — only what tools return.
 import { google } from 'googleapis';
 import { refreshOnePsiPage } from './sync-psi.js';
+import { probeFetch } from '../agents/net.js';
 
 export async function liveHttp(url) {
   if (!url || !/^https?:\/\//i.test(url)) return null;
   // Follow redirects so a 301→404 (common soft "fix") cannot count as healthy.
   // A real SEO redirect to a live page ends on 2xx and still passes.
   try {
-    const head = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) });
+    // probeFetch (safeFetch) refuses private/internal addresses and re-checks every redirect hop.
+    const head = await probeFetch(url, { method: 'HEAD', timeoutMs: 15000, maxBytes: 200_000 });
     return {
       status: String(head.status),
       finalUrl: head.url || url,
@@ -15,7 +17,7 @@ export async function liveHttp(url) {
     };
   } catch {
     try {
-      const get = await fetch(url, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(15000) });
+      const get = await probeFetch(url, { method: 'GET', timeoutMs: 15000, maxBytes: 200_000 });
       return {
         status: String(get.status),
         finalUrl: get.url || url,

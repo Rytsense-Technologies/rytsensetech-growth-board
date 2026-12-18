@@ -4,6 +4,7 @@
 
 import { pickAutoModel, isAutoModel } from '../jobs.js';
 import { probeClaimLive } from './live-probe.js';
+import { probeFetch } from '../agents/net.js';
 
 export const KINDS = new Set([
   'gsc_issue',
@@ -184,11 +185,12 @@ async function httpStatus(url) {
   if (!url || !/^https?:\/\//i.test(url)) return null;
   // Follow redirects: intermediate 301 must not mask a final 404.
   try {
-    const head = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) });
+    // probeFetch (safeFetch) refuses private/internal addresses and re-checks every redirect hop.
+    const head = await probeFetch(url, { method: 'HEAD', timeoutMs: 15000, maxBytes: 200_000 });
     return String(head.status);
   } catch {
     try {
-      const get = await fetch(url, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(15000) });
+      const get = await probeFetch(url, { method: 'GET', timeoutMs: 15000, maxBytes: 200_000 });
       return String(get.status);
     } catch {
       return null;

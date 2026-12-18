@@ -8,6 +8,7 @@ import {
   verifyAck,
   unclaimAck,
 } from '../src/jobs/verify-ack.js';
+import { __setProbeFetch } from '../src/agents/net.js';
 
 function columns(file, table) {
   const sql = readFileSync(new URL(`../../supabase/migrations/${file}`, import.meta.url), 'utf8');
@@ -147,6 +148,7 @@ test('verifyAck confirmed keeps fixed; failed reopens issue', async () => {
   });
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({ status: 404, ok: false });
+  __setProbeFetch(async () => ({ status: 404, ok: false }));
   try {
     const failed = await verifyAck(dbFail, 'ack-1');
     assert.equal(failed.verify_status, 'failed');
@@ -154,6 +156,7 @@ test('verifyAck confirmed keeps fixed; failed reopens issue', async () => {
     assert.equal(reopen.payload.status, 'open');
   } finally {
     globalThis.fetch = originalFetch;
+    __setProbeFetch(null);
     if (prevKey) process.env.ANTHROPIC_API_KEY = prevKey;
   }
 });

@@ -12,7 +12,7 @@ import { draftRevision } from '../hash.js';
 export const ROLE = 'publisher';
 
 export function markdownToHtml(md) {
-  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\[(.+?)\]\((https?:[^)]+)\)/g, '<a href="$2">$1</a>');
   const out = [];
   let list = false;
@@ -87,7 +87,8 @@ export async function runPublisher(db, site, { fetchImpl = safeFetch, limit = 5 
     }
 
     const html = markdownToHtml(d.body_md) +
-      (d.schema_jsonld ? `\n<script type="application/ld+json">${JSON.stringify(d.schema_jsonld)}</script>` : '');
+      // Escape '<' so JSON-LD text cannot close the script tag.
+      (d.schema_jsonld ? `\n<script type="application/ld+json">${JSON.stringify(d.schema_jsonld).replace(/</g, '\\u003c')}</script>` : '');
     let detail = { revision };
     try {
       if (useWp) {
