@@ -24,10 +24,14 @@ import {
 } from './jobs/verify-ack.js';
 import {
   checkTeamLogin,
+  safeEqual,
+  signState,
   signTeamToken,
   teamActor,
+  teamLoginConfigured,
   teamSessionMs,
   teamUserId,
+  verifyState,
   verifyTeamToken,
 } from './team-auth.js';
 import {
@@ -65,6 +69,25 @@ function corsOrigin(req) {
   return allowed;
 }
 
+// Small in-memory limiter for /api/auth/login: LOGIN_MAX_TRIES per IP per LOGIN_WINDOW_MS.
+const LOGIN_MAX_TRIES = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginTries = new Map();
+
+function loginLimited(ip) {
+  const now = Date.now();
+  if (loginTries.size > 10000) {
+    for (const [key, entry] of loginTries) if (entry.resetAt <= now) loginTries.delete(key);
+  }
+  let entry = loginTries.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+    loginTries.set(ip, entry);
+  }
+  entry.count += 1;
+  return entry.count > LOGIN_MAX_TRIES ? Math.ceil((entry.resetAt - now) / 1000) : 0;
+}
+
 function json(res, data, status = 200) {
   res.set('access-control-allow-origin', corsOrigin(res.req));
   res.set('vary', 'Origin');
@@ -89,7 +112,8 @@ async function actorFrom(req, db) {
     userId,
     email: data.user.email,
     isPlatformAdmin: Boolean(admin),
-    supportOrgId: req.get('x-support-org') || null,
+    // Only a verified platform admin may switch into another company's data.
+    supportOrgId: admin ? req.get('x-support-org') || null : null,
     memberships: memberships || [],
   };
 }
@@ -118,6 +142,8 @@ function siteAccess(actor, site) {
 
 export function createApp() {
   const app = express();
+  // Behind Render's proxy: trust its hop so req.ip (used by the login limiter) is the client.
+  app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS || 1));
   app.use(express.json({ limit: '1mb' }));
   app.use((req, res, next) => {
     if (req.method === 'OPTIONS') return json(res, {});
@@ -156,10 +182,17 @@ export function createApp() {
   }
 
   app.post('/api/auth/login', async (req, res) => {
+    const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
+    const retryAfter = loginLimited(ip);
+    if (retryAfter) {
+      res.set('retry-after', String(retryAfter));
+      return json(res, { error: 'Too many sign-in attempts. Try again later.' }, 429);
+    }
     const username = String((req.body && (req.body.username || req.body.email)) || '').trim();
     const password = String((req.body && req.body.password) || '');
     if (!username || !password) return json(res, { error: 'username and password required' }, 400);
     if (checkTeamLogin(username, password)) {
+      loginTries.delete(ip);
       const token = signTeamToken();
       return json(res, {
         access_token: token,
@@ -1265,6 +1298,9 @@ if (startedDirectly) {
   createApp()
     .listen(port, '0.0.0.0', () => {
       console.log('Growth Board API on ' + port);
+      if (!teamLoginConfigured()) {
+        console.warn('Team login disabled: set TEAM_USERNAME, TEAM_PASSWORD and SESSION_SECRET to enable it.');
+      }
     })
     .on('error', (err) => {
       console.error('API listen failed:', err.message);
