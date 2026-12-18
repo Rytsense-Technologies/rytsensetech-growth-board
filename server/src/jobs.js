@@ -3,6 +3,7 @@ import { google } from 'googleapis';
 import {
   REVIEW_BATCH,
   REVIEW_ORDER,
+  hostOrgId,
   parseReview,
 } from './scope.js';
 
@@ -134,7 +135,7 @@ export async function runDailySync(db, { siteId = null } = {}) {
     }
   }
   if (process.env.CLARITY_URL) {
-    let sitesQuery = db.from('sites').select('id, organization_id');
+    let sitesQuery = db.from('sites').select('id, organization_id').eq('organization_id', hostOrgId());
     if (siteId) sitesQuery = sitesQuery.eq('id', siteId);
     const { data: sites } = await sitesQuery;
     for (const site of sites || []) {
@@ -255,7 +256,8 @@ async function syncGa4(db, connection) {
 
 async function syncClarity(db, connection) {
   const url = process.env.CLARITY_URL;
-  if (!url) return;
+  // CLARITY_URL is the host's own Clarity feed; never copy it into another company's data.
+  if (!url || connection.organization_id !== hostOrgId()) return;
   const res = await fetch(url);
   if (!res.ok) throw new Error('clarity ' + res.status);
   const body = await res.json();
